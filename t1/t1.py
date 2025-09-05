@@ -6,7 +6,7 @@ import numpy as np
 import statsmodels.api as sm
 
 # 设置中文显示
-plt.rcParams["font.sans-serif"] = ["SimHei"]
+plt.rcParams["font.sans-serif"] = ["SimHei", "SimSun"]
 plt.rcParams["axes.unicode_minus"] = False  # 解决负号显示问题
 
 # 读取数据
@@ -96,11 +96,11 @@ def visualize_3d(X_week, X_bmi, Y):
     # 三维图
     fig1 = plt.figure(figsize=(10, 8))
     ax1 = fig1.add_subplot(111, projection="3d")
-    ax1.scatter(X_week, X_bmi, Y, c="blue", alpha=0.6)
+    ax1.scatter(X_week, X_bmi, Y, c=X_week, cmap="viridis", alpha=0.6)
     ax1.set_xlabel("孕周")
     ax1.set_ylabel("孕妇BMI")
     ax1.set_zlabel("Y染色体浓度")
-    ax1.set_title("三维数据视图")
+    ax1.set_title("三维数据散点图")
     plt.tight_layout()
     plt.savefig("三维数据视图.png")
     plt.close()
@@ -268,6 +268,10 @@ def significance_test(X_week, X_bmi, Y):
     bmi_linear_reg = sm.OLS(Y, X_bmi_with_constant).fit()
     print("\n1. BMI线性回归显著性检验结果:")
     print(bmi_linear_reg.summary())
+    # F检验结果输出
+    print(
+        f"BMI线性回归 F检验: F-statistic = {bmi_linear_reg.fvalue:.4f}, p-value = {bmi_linear_reg.f_pvalue:.6f}"
+    )
 
     # 2. 孕周三次多项式回归显著性检验
     # 创建三次多项式特征
@@ -276,6 +280,10 @@ def significance_test(X_week, X_bmi, Y):
     week_poly_reg = sm.OLS(Y, week_poly_with_constant).fit()
     print("\n2. 孕周三次多项式回归显著性检验结果:")
     print(week_poly_reg.summary())
+    # F检验结果输出
+    print(
+        f"孕周三次多项式回归 F检验: F-statistic = {week_poly_reg.fvalue:.4f}, p-value = {week_poly_reg.f_pvalue}"
+    )
 
     # 3. 复合模型显著性检验（BMI线性 + 孕周三次多项式）
     combined_features = np.column_stack([X_bmi_flat, X_week, X_week**2, X_week**3])
@@ -283,6 +291,10 @@ def significance_test(X_week, X_bmi, Y):
     combined_reg = sm.OLS(Y, combined_with_constant).fit()
     print("\n3. 复合模型（BMI线性 + 孕周三次多项式）显著性检验结果:")
     print(combined_reg.summary())
+    # F检验结果输出
+    print(
+        f"复合模型 F检验: F-statistic = {combined_reg.fvalue:.4f}, p-value = {combined_reg.f_pvalue}"
+    )
 
     # 计算p值
     print("\n系数显著性分析:")
@@ -305,11 +317,11 @@ def significance_test(X_week, X_bmi, Y):
     corr_bmi_week = np.corrcoef(X_bmi_flat, X_week_flat)[0, 1]
     print(f"BMI与孕周的相关系数: {corr_bmi_week:.6f}")
 
-    # 计算决定系数R²
+    # 计算决定系数R^2
     print("\n模型拟合优度:")
-    print(f"BMI线性回归 R² = {bmi_linear_reg.rsquared:.6f}")
-    print(f"孕周三次多项式回归 R² = {week_poly_reg.rsquared:.6f}")
-    print(f"复合模型 R² = {combined_reg.rsquared:.6f}")
+    print(f"BMI线性回归 R^2 = {bmi_linear_reg.rsquared:.6f}")
+    print(f"孕周三次多项式回归 R^2 = {week_poly_reg.rsquared:.6f}")
+    print(f"复合模型 R^2 = {combined_reg.rsquared:.6f}")
 
 
 # 执行显著性检验
@@ -344,7 +356,7 @@ def visualize_independent_and_combined_fit(
     ax1.set_ylabel("孕妇BMI")
     ax1.set_zlabel("Y染色体浓度")
     ax1.set_title(
-        f"BMI线性拟合 (R² = {linear_bmi_model.score(X_bmi.reshape(-1, 1), Y):.4f})"
+        f"BMI线性拟合 (R^2 = {linear_bmi_model.score(X_bmi.reshape(-1, 1), Y):.4f})"
     )
 
     # 孕周三次多项式拟合可视化
@@ -371,7 +383,7 @@ def visualize_independent_and_combined_fit(
         [X_week.reshape(-1, 1), (X_week**2).reshape(-1, 1), (X_week**3).reshape(-1, 1)]
     )
     ax2.set_title(
-        f"孕周三次多项式拟合 (R² = {poly3_week_model.score(X_week_poly3, Y):.4f})"
+        f"孕周三次多项式拟合 (R^2 = {poly3_week_model.score(X_week_poly3, Y):.4f})"
     )
 
     # 多元回归模型可视化
@@ -407,7 +419,7 @@ def visualize_independent_and_combined_fit(
             (X_week**3).reshape(-1, 1),
         ]
     )
-    ax3.set_title(f"多元回归模型 (R² = {combined_model.score(X_combined, Y):.4f})")
+    ax3.set_title(f"多元回归模型 (R^2 = {combined_model.score(X_combined, Y):.4f})")
 
     # 残差分析图
     ax4 = fig.add_subplot(224)
@@ -455,18 +467,20 @@ def plot_individual_regressions(X_week, X_bmi, Y, linear_bmi_model, poly3_week_m
     # 使用孕周三次多项式模型进行预测
     y_pred_week_poly3 = poly3_week_model.predict(week_range_poly3)
 
-    # 绘制原始数据散点图（按BMI分组着色）
-    scatter = ax1.scatter(
-        X_week, Y, c=X_bmi, cmap="viridis", alpha=0.6, label="原始数据"
+    # 计算原始数据的三次多项式特征用于R²
+    X_week_poly3 = np.hstack(
+        [X_week.reshape(-1, 1), (X_week**2).reshape(-1, 1), (X_week**3).reshape(-1, 1)]
     )
-    fig.colorbar(scatter, ax=ax1, label="BMI")
+
+    # 绘制原始数据散点图（按BMI分组着色）
+    ax1.scatter(X_week, Y, c=X_bmi, cmap="viridis", alpha=0.6, label="原始数据")
 
     ax1.plot(
         x_range,
         y_pred_week_poly3,
         "b-.",
         linewidth=2,
-        label=f"三次多项式回归 (BMI={bmi_mean:.1f})",
+        label=f"三次多项式回归 (R^2 = {poly3_week_model.score(X_week_poly3, Y):.4f})",
     )
 
     ax1.set_xlabel("孕周")
@@ -484,10 +498,7 @@ def plot_individual_regressions(X_week, X_bmi, Y, linear_bmi_model, poly3_week_m
     # 使用BMI线性模型进行预测
     y_pred_bmi_linear = linear_bmi_model.predict(bmi_range)
 
-    scatter2 = ax2.scatter(
-        X_bmi, Y, c=X_bmi, cmap="plasma", alpha=0.6, label="原始数据"
-    )
-    fig.colorbar(scatter2, ax=ax2, label="BMI")
+    ax2.scatter(X_bmi, Y, c=X_bmi, cmap="plasma", alpha=0.6, label="原始数据")
 
     # 绘制回归曲线
     ax2.plot(
@@ -495,7 +506,7 @@ def plot_individual_regressions(X_week, X_bmi, Y, linear_bmi_model, poly3_week_m
         y_pred_bmi_linear,
         "r-",
         linewidth=2,
-        label=f"线性回归 (孕周={week_mean:.1f})",
+        label=f"线性回归 (R^2 = {linear_bmi_model.score(X_bmi.reshape(-1, 1), Y):.4f})",
     )
 
     ax2.set_xlabel("BMI")
@@ -524,7 +535,7 @@ def print_regression_expressions(linear_bmi_model, poly3_week_model, combined_mo
     poly3_intercept = poly3_week_model.intercept_
     print("\n2. 孕周三次多项式回归:")
     print(
-        f"Y染色体浓度 = {poly3_intercept:.6f} + {poly3_coef[0]:.6f}*孕周 + {poly3_coef[1]:.6f}*孕周² + {poly3_coef[2]:.6f}*孕周³"
+        f"Y染色体浓度 = {poly3_intercept:.6f} + {poly3_coef[0]:.6f}*孕周 + {poly3_coef[1]:.6f}*孕周^2 + {poly3_coef[2]:.6f}*孕周^3"
     )
 
     # 多元回归模型表达式
@@ -532,7 +543,7 @@ def print_regression_expressions(linear_bmi_model, poly3_week_model, combined_mo
     combined_intercept = combined_model.intercept_
     print("\n3. 多元回归模型 (BMI + 孕周三次多项式):")
     print(
-        f"Y染色体浓度 = {combined_intercept:.6f} + {combined_coef[0]:.6f}*BMI + {combined_coef[1]:.6f}*孕周 + {combined_coef[2]:.6f}*孕周² + {combined_coef[3]:.6f}*孕周³"
+        f"Y染色体浓度 = {combined_intercept:.6f} + {combined_coef[0]:.6f}*BMI + {combined_coef[1]:.6f}*孕周 + {combined_coef[2]:.6f}*孕周^2 + {combined_coef[3]:.6f}*孕周^3"
     )
 
 
