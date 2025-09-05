@@ -10,7 +10,7 @@ plt.rcParams["axes.unicode_minus"] = False  # 解决负号显示问题
 df = pd.read_excel("./data/附件.xlsx")
 
 # 创建直方图
-fig, axes = plt.subplots(1, 3, figsize=(18, 6))
+fig, axes = plt.subplots(1, 4, figsize=(18, 6))
 
 # 比对比例直方图
 axes[0].hist(
@@ -34,6 +34,13 @@ axes[2].set_title("被过滤读段比例分布", fontproperties=font)
 axes[2].set_xlabel("比例", fontproperties=font)
 axes[2].set_ylabel("频数", fontproperties=font)
 axes[2].grid(axis="y", linestyle="--", alpha=0.7)
+
+axes[3].hist(df["Y染色体浓度"], bins=30, color="salmon", edgecolor="black")
+axes[3].set_title("Y染色体浓度分布", fontproperties=font)
+axes[3].set_xlabel("浓度", fontproperties=font)
+axes[3].set_ylabel("频数", fontproperties=font)
+axes[3].grid(axis="y", linestyle="--", alpha=0.7)
+
 
 # 调整布局并保存
 plt.tight_layout()

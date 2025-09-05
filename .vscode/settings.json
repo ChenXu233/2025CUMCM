@@ -1,3 +1,21 @@
 {
-  "cSpell.words": ["figsize", "xlabel", "ylabel", "zlabel"]
+  "cSpell.words": [
+    "axhline",
+    "cmap",
+    "colorbar",
+    "corrcoef",
+    "edgecolor",
+    "figsize",
+    "fontproperties",
+    "hstack",
+    "lightgreen",
+    "linestyle",
+    "meshgrid",
+    "pvalues",
+    "skyblue",
+    "viridis",
+    "xlabel",
+    "ylabel",
+    "zlabel"
+  ]
 }
