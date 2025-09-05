@@ -82,15 +82,6 @@ def preprocess_data(data: DataFrame):
     return data
 
 
-# 数据预处理
-processed_data = preprocess_data(data.copy())
-
-
-X_week = processed_data["孕周"].values
-X_bmi = processed_data["孕妇BMI"].values
-Y = processed_data["Y染色体浓度"].values
-
-
 # 3D可视化和初步判定
 def visualize_3d(X_week, X_bmi, Y):
     # 三维图
@@ -202,10 +193,6 @@ def visualize_3d(X_week, X_bmi, Y):
     print("3D数据可视化图已分开保存为4个单独的图片")
 
 
-# 执行3D可视化
-visualize_3d(X_week, X_bmi, Y)
-
-
 # 多元回归模型拟合
 def perform_regression(X_week, X_bmi, Y):
     # 1. 对BMI进行线性拟合
@@ -247,12 +234,6 @@ def perform_regression(X_week, X_bmi, Y):
     print(f"多元回归模型（BMI + 孕周三次多项式） R² = {combined_r2:.4f}")
 
     return linear_bmi_model, poly3_week_model, combined_model
-
-
-# 执行回归分析
-linear_bmi_model, poly3_week_model, combined_model = perform_regression(
-    X_week, X_bmi, Y
-)
 
 
 # 显著性检验
@@ -322,10 +303,6 @@ def significance_test(X_week, X_bmi, Y):
     print(f"BMI线性回归 R^2 = {bmi_linear_reg.rsquared:.6f}")
     print(f"孕周三次多项式回归 R^2 = {week_poly_reg.rsquared:.6f}")
     print(f"复合模型 R^2 = {combined_reg.rsquared:.6f}")
-
-
-# 执行显著性检验
-significance_test(X_week, X_bmi, Y)
 
 
 # 可视化回归结果
@@ -438,12 +415,6 @@ def visualize_independent_and_combined_fit(
     print("独立与复合拟合3D可视化图已保存为'独立与复合拟合3D可视化.png'")
 
 
-# 执行独立与复合拟合可视化
-visualize_independent_and_combined_fit(
-    X_week, X_bmi, Y, linear_bmi_model, poly3_week_model, combined_model
-)
-
-
 # 生成各维度的回归曲线图
 def plot_individual_regressions(X_week, X_bmi, Y, linear_bmi_model, poly3_week_model):
     # 创建图形
@@ -547,6 +518,30 @@ def print_regression_expressions(linear_bmi_model, poly3_week_model, combined_mo
     )
 
 
+# 数据预处理
+processed_data = preprocess_data(data.copy())
+
+X_week = processed_data["孕周"].values
+X_bmi = processed_data["孕妇BMI"].values
+Y = processed_data["Y染色体浓度"].values
+
+# 执行3D可视化
+visualize_3d(X_week, X_bmi, Y)
+
+# 执行显著性检验
+significance_test(X_week, X_bmi, Y)
+
+
+# 执行回归分析
+linear_bmi_model, poly3_week_model, combined_model = perform_regression(
+    X_week, X_bmi, Y
+)
+
+
+# 执行独立与复合拟合可视化
+visualize_independent_and_combined_fit(
+    X_week, X_bmi, Y, linear_bmi_model, poly3_week_model, combined_model
+)
 # 执行回归模型数学表达式输出
 print_regression_expressions(linear_bmi_model, poly3_week_model, combined_model)
 
