@@ -1,9 +1,8 @@
-from pandas import read_excel, DataFrame
+from pandas import read_excel, DataFrame, ExcelWriter
 from datetime import datetime, timedelta
 from matplotlib import pyplot as plt
 from sklearn.linear_model import LinearRegression
 import numpy as np
-import statsmodels.api as sm
 from scipy import stats
 from sklearn.cluster import KMeans
 import warnings
@@ -102,13 +101,12 @@ def analyze_bmi_groups(data):
             if not threshold_reached.empty:
                 earliest_week = threshold_reached["孕周"].min()
                 earliest_weeks.append(earliest_week)
-
         # 计算该组的最佳检测时点（考虑潜在风险最小）
         if earliest_weeks:
             # 最佳时点设为略晚于平均首次达标时间，以降低假阴性风险
             avg_earliest_week = np.mean(earliest_weeks)
             best_nipt_time = max(
-                12, avg_earliest_week + 0.5
+                12, float(avg_earliest_week + 0.5)
             )  # 确保不早于12周，加0.5周作为安全边际
         else:
             # 如果没有数据达到阈值，设为推荐的最晚时间
@@ -259,6 +257,58 @@ def visualize_results(data, groups_result):
     plt.show()
 
 
+# 导出每个孕妇最早的Y染色体浓度达标的时间到Excel
+def export_earliest_y_chromosome_detection(data):
+    # 创建结果列表
+    results = []
+
+    # 按孕妇分组分析
+    for code, group in data.groupby("孕妇代码"):
+        # 按孕周排序
+        sorted_group = group.sort_values("孕周")
+        # 查找首次Y染色体浓度>=4%的记录
+        threshold_reached = sorted_group[sorted_group["Y染色体浓度"] >= 0.04]
+        if not threshold_reached.empty:
+            earliest_record = threshold_reached.iloc[0]
+            results.append(
+                {
+                    "孕妇代码": code,
+                    "最早达标孕周": earliest_record["孕周"],
+                    "检测日期": earliest_record["检测日期"],
+                    "Y染色体浓度": earliest_record["Y染色体浓度"],
+                    "孕妇BMI": earliest_record["孕妇BMI"],
+                    "检测孕周": earliest_record["检测孕周"],
+                }
+            )
+        else:
+            # 如果没有达标记录，仍添加孕妇信息
+            results.append(
+                {
+                    "孕妇代码": code,
+                    "最早达标孕周": None,
+                    "检测日期": None,
+                    "Y染色体浓度": None,
+                    "孕妇BMI": group["孕妇BMI"].mean(),
+                    "检测孕周": None,
+                }
+            )
+
+    # 创建DataFrame
+    result_df = DataFrame(results)
+    result_df.dropna(inplace=True)
+
+    plt.scatter(result_df["孕妇BMI"], result_df["最早达标孕周"])
+    plt.xlabel("孕妇BMI")
+    plt.ylabel("最早达标孕周")
+    plt.title("孕妇BMI与最早达标孕周关系")
+    plt.show()
+
+    # 导出到Excel
+    output_path = "./孕妇Y染色体达标时间分析.xlsx"
+    result_df.to_excel(output_path, index=False)
+    print(f"\n已成功导出每个孕妇最早的Y染色体浓度达标时间到: {output_path}")
+
+
 # 主函数
 def main():
     # 预处理数据
@@ -281,6 +331,9 @@ def main():
         f"BMI与误差相关性: {error_analysis['BMI与误差相关性']:.4f} (p值: {error_analysis['相关性P值']:.4f})"
     )
     print(f"平均达标时间不确定性: {error_analysis['平均达标时间不确定性(周)']:.2f}周")
+
+    # 导出每个孕妇最早的Y染色体浓度达标时间到Excel
+    export_earliest_y_chromosome_detection(processed_data)
 
     # 可视化结果
     visualize_results(processed_data, groups_result)

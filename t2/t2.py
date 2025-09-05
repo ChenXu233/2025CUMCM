@@ -14,10 +14,6 @@ warnings.filterwarnings("ignore")
 plt.rcParams["font.sans-serif"] = ["SimHei", "SimSun"]
 plt.rcParams["axes.unicode_minus"] = False  # 解决负号显示问题
 
-# 读取数据
-data = read_excel("./data/附件.xlsx", sheet_name="男胎检测数据")
-print(f"原始数据形状: {data.shape}")
-
 
 # 数据预处理函数
 def preprocess_data(data: DataFrame):
@@ -66,12 +62,6 @@ def preprocess_data(data: DataFrame):
     return data
 
 
-# 数据预处理
-processed_data = preprocess_data(data)
-# 设定达标浓度阈值
-threshold = 0.04
-
-
 # 多元回归模型系数（来自t1结果）
 def predict_y_concentration(bmi, week):
     return (
@@ -88,21 +78,19 @@ def get_first_reach_week(row, min_week=8, max_week=24, step=0.1):
     bmi = row["孕妇BMI"]
     for week in np.arange(min_week, max_week, step):
         y = predict_y_concentration(bmi, week)
-        if y >= threshold:
+        if y >= 0.04:
             return week
     return None  # 未达标
 
+
+# 读取数据
+data = read_excel("./data/附件.xlsx", sheet_name="男胎检测数据")
+print(f"原始数据形状: {data.shape}")
+# 数据预处理
+processed_data = preprocess_data(data)
 
 processed_data["首次达标孕周"] = [
     get_first_reach_week(row) for _, row in processed_data.iterrows()
 ]
 
-# 按照首次达标孕周进行分组
-group_results = (
-    processed_data.groupby("孕妇代码").agg({"首次达标孕周": "min"}).reset_index()
-)
-
-
-# 可选：保存分组结果
-group_results.to_excel("最早达标时间.xlsx", index=False)
-print("\n分组最早达标孕周已保存为'最早达标时间.xlsx'")
+processed_data = processed_data.groupby("孕妇代码")

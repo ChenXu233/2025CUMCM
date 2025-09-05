@@ -1,6 +1,7 @@
 {
   "cSpell.words": [
     "axhline",
+    "axvline",
     "cmap",
     "colorbar",
     "coolwarm",
@@ -8,10 +9,15 @@
     "edgecolor",
     "figsize",
     "fontproperties",
+    "fontsize",
     "hstack",
+    "kmeans",
     "lightgreen",
     "linestyle",
     "meshgrid",
+    "NIPT",
+    "pearsonr",
+    "pregnants",
     "pvalue",
     "pvalues",
     "rsquared",

@@ -51,34 +51,14 @@ def preprocess_data(data: DataFrame):
         days.append(day)
     data["孕周"] = [i / 7 for i in days]
 
-    # 5. 遵循3σ法制将GC含量异常值删除
-
-    # mean = data["13号染色体的GC含量"].mean()
-    # std = data["13号染色体的GC含量"].std()
-    # data = data[
-    #     (data["13号染色体的GC含量"] >= mean - 3 * std)
-    #     & (data["13号染色体的GC含量"] <= mean + 3 * std)
-    # ]
-
-    # mean = data["18号染色体的GC含量"].mean()
-    # std = data["18号染色体的GC含量"].std()
-    # data = data[
-    #     (data["18号染色体的GC含量"] >= mean - 3 * std)
-    #     & (data["18号染色体的GC含量"] <= mean + 3 * std)
-    # ]
-
-    # mean = data["21号染色体的GC含量"].mean()
-    # std = data["21号染色体的GC含量"].std()
-    # data = data[
-    #     (data["21号染色体的GC含量"] >= mean - 3 * std)
-    #     & (data["21号染色体的GC含量"] <= mean + 3 * std)
-    # ]
-
-    mean = data["GC含量"].mean()
-    std = data["GC含量"].std()
-    data = data[(data["GC含量"] >= mean - 3 * std) & (data["GC含量"] <= mean + 3 * std)]
-
-    data.drop(data[data["孕妇BMI"] < 20].index, inplace=True)
+    # 5. 采用箱线图法（IQR准则）将GC含量异常值删除
+    q1 = data["GC含量"].quantile(0.25)  # 计算下四分位数
+    q3 = data["GC含量"].quantile(0.75)  # 计算上四分位数
+    iqr = q3 - q1  # 计算四分位距
+    lower_bound = q1 - 1.5 * iqr  # 计算下限（Q1 - 1.5IQR）
+    upper_bound = q3 + 1.5 * iqr  # 计算上限（Q3 + 1.5IQR）
+    data = data[(data["GC含量"] >= lower_bound) & (data["GC含量"] <= upper_bound)]
+    print(f"清洗后数据形状: {data.shape}")
 
     return data
 
