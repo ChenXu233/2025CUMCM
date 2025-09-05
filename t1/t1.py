@@ -224,16 +224,35 @@ def perform_regression(X_week, X_bmi, Y):
     poly3_week_model.fit(X_week_poly3, Y)
     poly3_week_r2 = poly3_week_model.score(X_week_poly3, Y)
 
+    # 3. 创建真正的多元回归模型（同时考虑BMI和孕周的影响）
+    # 组合特征：BMI + 孕周一次项 + 孕周二次项 + 孕周三次项
+    X_combined = np.hstack(
+        [
+            X_bmi.reshape(-1, 1),
+            X_week.reshape(-1, 1),
+            (X_week**2).reshape(-1, 1),
+            (X_week**3).reshape(-1, 1),
+        ]
+    )
+
+    # 拟合多元回归模型
+    combined_model = LinearRegression()
+    combined_model.fit(X_combined, Y)
+    combined_r2 = combined_model.score(X_combined, Y)
+
     # 输出结果
-    print("\n独立回归模型结果:")
+    print("\n回归模型结果:")
     print(f"BMI线性回归 R² = {linear_bmi_r2:.4f}")
     print(f"孕周三次多项式回归 R² = {poly3_week_r2:.4f}")
+    print(f"多元回归模型（BMI + 孕周三次多项式） R² = {combined_r2:.4f}")
 
-    return linear_bmi_model, poly3_week_model
+    return linear_bmi_model, poly3_week_model, combined_model
 
 
 # 执行回归分析
-linear_bmi_model, poly3_week_model = perform_regression(X_week, X_bmi, Y)
+linear_bmi_model, poly3_week_model, combined_model = perform_regression(
+    X_week, X_bmi, Y
+)
 
 
 # 显著性检验
@@ -299,7 +318,7 @@ significance_test(X_week, X_bmi, Y)
 
 # 可视化回归结果
 def visualize_independent_and_combined_fit(
-    X_week, X_bmi, Y, linear_bmi_model, poly3_week_model
+    X_week, X_bmi, Y, linear_bmi_model, poly3_week_model, combined_model
 ):
     # 创建一个新的图形
     fig = plt.figure(figsize=(18, 12))
@@ -355,53 +374,51 @@ def visualize_independent_and_combined_fit(
         f"孕周三次多项式拟合 (R² = {poly3_week_model.score(X_week_poly3, Y):.4f})"
     )
 
-    # 复合拟合可视化（BMI线性 + 孕周三次多项式）
+    # 多元回归模型可视化
     ax3 = fig.add_subplot(223, projection="3d")
     ax3.scatter(X_week, X_bmi, Y, c="blue", alpha=0.3, label="原始数据")
 
-    # 计算复合拟合值（两个独立拟合结果相加）
-    # 注意：为了避免截距重复计算，我们需要调整拟合结果
-    # 1. 分别获取两个模型的预测值
-    bmi_pred = linear_bmi_model.predict(X_bmi.reshape(-1, 1))
-    week_pred = poly3_week_model.predict(X_week_poly3)
+    # 准备多元回归模型的输入特征
+    combined_features_grid = np.column_stack(
+        [
+            bmi_grid.ravel(),
+            week_grid.ravel(),
+            week_grid.ravel() ** 2,
+            week_grid.ravel() ** 3,
+        ]
+    )
 
-    # 2. 计算复合模型的预测值（减去一个截距，避免重复计算）
-    # 这里假设两个模型是独立的，所以总截距应该是两个模型截距的平均值
-    combined_intercept = (linear_bmi_model.intercept_ + poly3_week_model.intercept_) / 2
-    bmi_coef = linear_bmi_model.coef_[0]
-    week_coef = poly3_week_model.coef_
-
-    # 3. 计算网格点上的复合拟合值
-    zz_combined = (
-        combined_intercept
-        + bmi_coef * bmi_grid
-        + week_coef[0] * week_grid
-        + week_coef[1] * week_grid**2
-        + week_coef[2] * week_grid**3
+    # 计算多元回归模型的预测值
+    zz_combined = combined_model.predict(combined_features_grid).reshape(
+        week_grid.shape
     )
 
     ax3.plot_surface(week_grid, bmi_grid, zz_combined, alpha=0.5, cmap="inferno")
     ax3.set_xlabel("孕周")
     ax3.set_ylabel("孕妇BMI")
     ax3.set_zlabel("Y染色体浓度")
-    ax3.set_title("复合拟合 (BMI线性 + 孕周三次多项式)")
+
+    # 计算多元回归模型的R²值
+    X_combined = np.hstack(
+        [
+            X_bmi.reshape(-1, 1),
+            X_week.reshape(-1, 1),
+            (X_week**2).reshape(-1, 1),
+            (X_week**3).reshape(-1, 1),
+        ]
+    )
+    ax3.set_title(f"多元回归模型 (R² = {combined_model.score(X_combined, Y):.4f})")
 
     # 残差分析图
     ax4 = fig.add_subplot(224)
-    # 计算实际数据的复合预测值
-    combined_pred = (
-        combined_intercept
-        + bmi_coef * X_bmi
-        + week_coef[0] * X_week
-        + week_coef[1] * X_week**2
-        + week_coef[2] * X_week**3
-    )
+    # 计算实际数据的多元回归预测值
+    combined_pred = combined_model.predict(X_combined)
     residuals = Y - combined_pred
     ax4.scatter(combined_pred, residuals, alpha=0.6)
     ax4.axhline(y=0, color="r", linestyle="-")
     ax4.set_xlabel("预测值")
     ax4.set_ylabel("残差")
-    ax4.set_title("复合拟合残差分析")
+    ax4.set_title("多元回归残差分析")
     ax4.grid(True)
 
     plt.tight_layout()
@@ -411,93 +428,89 @@ def visualize_independent_and_combined_fit(
 
 # 执行独立与复合拟合可视化
 visualize_independent_and_combined_fit(
-    X_week, X_bmi, Y, linear_bmi_model, poly3_week_model
+    X_week, X_bmi, Y, linear_bmi_model, poly3_week_model, combined_model
 )
 
 
-# 绘制单独维度的回归拟合结果
-def plot_separate_regression_results(
-    X_week, X_bmi, Y, linear_bmi_model, poly3_week_model
-):
-    # 创建一个图形，包含两个子图
+# 生成各维度的回归曲线图
+def plot_individual_regressions(X_week, X_bmi, Y, linear_bmi_model, poly3_week_model):
+    # 创建图形
     fig, axes = plt.subplots(1, 2, figsize=(15, 6))
 
-    # 1. BMI线性回归拟合结果可视化
+    # 1. 孕周与Y染色体浓度的关系（控制BMI为平均值）
     ax1 = axes[0]
+    bmi_mean = X_bmi.mean()
 
-    # 生成BMI范围用于预测
-    bmi_range = np.linspace(X_bmi.min(), X_bmi.max(), 100).reshape(-1, 1)
-
-    # 使用BMI线性模型进行预测
-    y_pred_bmi_linear = linear_bmi_model.predict(bmi_range)
-
-    # 绘制原始数据散点图
-    ax1.scatter(X_bmi, Y, alpha=0.6, label="原始数据", c=X_week, cmap="coolwarm")
-
-    # 绘制BMI线性回归曲线
-    ax1.plot(bmi_range, y_pred_bmi_linear, "r-", linewidth=2, label="BMI线性回归拟合")
-
-    # 设置图表属性
-    ax1.set_xlabel("BMI")
-    ax1.set_ylabel("Y染色体浓度")
-    ax1.set_title(
-        f"BMI线性回归拟合结果 (R² = {linear_bmi_model.score(X_bmi.reshape(-1, 1), Y):.4f})"
-    )
-    ax1.legend()
-    ax1.grid(True)
-
-    # 2. 孕周三次多项式回归拟合结果可视化
-    ax2 = axes[1]
-
-    # 生成孕周范围用于预测
-    week_range = np.linspace(X_week.min(), X_week.max(), 100)
+    x_range = np.linspace(X_week.min(), X_week.max(), 100)
 
     # 创建三次多项式特征
     week_range_poly3 = np.hstack(
         [
-            week_range.reshape(-1, 1),
-            (week_range**2).reshape(-1, 1),
-            (week_range**3).reshape(-1, 1),
+            x_range.reshape(-1, 1),
+            (x_range**2).reshape(-1, 1),
+            (x_range**3).reshape(-1, 1),
         ]
     )
 
     # 使用孕周三次多项式模型进行预测
     y_pred_week_poly3 = poly3_week_model.predict(week_range_poly3)
 
-    # 绘制原始数据散点图
-    ax2.scatter(X_week, Y, alpha=0.6, label="原始数据", c=X_bmi, cmap="coolwarm")
+    # 绘制原始数据散点图（按BMI分组着色）
+    scatter = ax1.scatter(
+        X_week, Y, c=X_bmi, cmap="viridis", alpha=0.6, label="原始数据"
+    )
+    fig.colorbar(scatter, ax=ax1, label="BMI")
 
-    # 绘制孕周三次多项式回归曲线
-    ax2.plot(
-        week_range,
+    ax1.plot(
+        x_range,
         y_pred_week_poly3,
-        "purple",
+        "b-.",
         linewidth=2,
-        label="孕周三次多项式回归拟合",
+        label=f"三次多项式回归 (BMI={bmi_mean:.1f})",
     )
 
-    # 设置图表属性
-    ax2.set_xlabel("孕周")
+    ax1.set_xlabel("孕周")
+    ax1.set_ylabel("Y染色体浓度")
+    ax1.set_title("孕周与Y染色体浓度的关系")
+    ax1.legend()
+    ax1.grid(True)
+
+    # 2. BMI与Y染色体浓度的关系
+    ax2 = axes[1]
+    week_mean = X_week.mean()
+
+    bmi_range = np.linspace(X_bmi.min(), X_bmi.max(), 100).reshape(-1, 1)
+
+    # 使用BMI线性模型进行预测
+    y_pred_bmi_linear = linear_bmi_model.predict(bmi_range)
+
+    scatter2 = ax2.scatter(
+        X_bmi, Y, c=X_bmi, cmap="plasma", alpha=0.6, label="原始数据"
+    )
+    fig.colorbar(scatter2, ax=ax2, label="BMI")
+
+    # 绘制回归曲线
+    ax2.plot(
+        bmi_range,
+        y_pred_bmi_linear,
+        "r-",
+        linewidth=2,
+        label=f"线性回归 (孕周={week_mean:.1f})",
+    )
+
+    ax2.set_xlabel("BMI")
     ax2.set_ylabel("Y染色体浓度")
-
-    # 计算三次多项式的R²值
-    X_week_poly3 = np.hstack(
-        [X_week.reshape(-1, 1), (X_week**2).reshape(-1, 1), (X_week**3).reshape(-1, 1)]
-    )
-
-    ax2.set_title(
-        f"孕周三次多项式回归拟合结果 (R² = {poly3_week_model.score(X_week_poly3, Y):.4f})"
-    )
+    ax2.set_title("BMI与Y染色体浓度的关系")
     ax2.legend()
     ax2.grid(True)
 
     plt.tight_layout()
-    plt.savefig("单独维度回归拟合结果.png")
-    print("单独维度回归拟合结果已保存为'单独维度回归拟合结果.png'")
+    plt.savefig("各维度回归曲线图.png")
+    print("各维度回归曲线图已保存为'各维度回归曲线图.png'")
 
 
 # 输出回归模型的数学表达式
-def print_regression_expressions(linear_bmi_model, poly3_week_model):
+def print_regression_expressions(linear_bmi_model, poly3_week_model, combined_model):
     print("\n回归模型数学表达式:")
 
     # BMI线性回归表达式
@@ -514,19 +527,21 @@ def print_regression_expressions(linear_bmi_model, poly3_week_model):
         f"Y染色体浓度 = {poly3_intercept:.6f} + {poly3_coef[0]:.6f}*孕周 + {poly3_coef[1]:.6f}*孕周² + {poly3_coef[2]:.6f}*孕周³"
     )
 
-    # 复合拟合表达式
-    combined_intercept = (linear_intercept + poly3_intercept) / 2
-    print("\n3. 复合拟合:")
+    # 多元回归模型表达式
+    combined_coef = combined_model.coef_
+    combined_intercept = combined_model.intercept_
+    print("\n3. 多元回归模型 (BMI + 孕周三次多项式):")
     print(
-        f"Y染色体浓度 = {combined_intercept:.6f} + {linear_coef[0]:.6f}*BMI + {poly3_coef[0]:.6f}*孕周 + {poly3_coef[1]:.6f}*孕周² + {poly3_coef[2]:.6f}*孕周³"
+        f"Y染色体浓度 = {combined_intercept:.6f} + {combined_coef[0]:.6f}*BMI + {combined_coef[1]:.6f}*孕周 + {combined_coef[2]:.6f}*孕周² + {combined_coef[3]:.6f}*孕周³"
     )
 
 
 # 执行回归模型数学表达式输出
-print_regression_expressions(linear_bmi_model, poly3_week_model)
+print_regression_expressions(linear_bmi_model, poly3_week_model, combined_model)
 
-# 执行单独维度的回归拟合结果可视化
-plot_separate_regression_results(X_week, X_bmi, Y, linear_bmi_model, poly3_week_model)
+# 执行各维度回归曲线图绘制
+plot_individual_regressions(X_week, X_bmi, Y, linear_bmi_model, poly3_week_model)
+
 
 # 保存处理后的数据供后续分析使用
 processed_data.to_excel("processed_data.xlsx", index=False)
