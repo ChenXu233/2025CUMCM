@@ -22,12 +22,12 @@ data_grouped = data.groupby("孕妇代码")
 
 
 # 定义函数将检测孕周转换为天数
-def weeks_to_days(week_str):
+def weeks_to_weeks(week_str):
     parts = week_str.split("w")
     days = int(parts[0]) * 7
     if len(parts) > 1 and parts[1]:
         days += int(parts[1])
-    return days
+    return days / 7
 
 
 # 定义函数来获取每个孕妇的个体预测结果
@@ -36,16 +36,16 @@ def individual_prediction(group):
     pregnant_id = group["孕妇代码"].iloc[0]
     bmi = group["孕妇BMI"].iloc[0]  # 假设每个孕妇的BMI是固定的
 
-    # 转换检测孕周为天数
-    group["检测天数"] = group["检测孕周"].apply(weeks_to_days)
-    group = group.sort_values("检测天数")
+    # 转换检测孕周为周数
+    group["检测孕周"] = group["检测孕周"].apply(weeks_to_weeks)
+    group = group.sort_values("检测孕周")
 
     # 准备数据用于拟合
-    X = group["检测天数"].values.reshape(-1, 1)
+    X = group["检测孕周"].values.reshape(-1, 1)
     y = group["Y染色体浓度"].values
 
     # 使用多项式回归拟合该孕妇的数据
-    poly = PolynomialFeatures(degree=2, include_bias=False)
+    poly = PolynomialFeatures(degree=2, include_bias=True)
     X_poly = poly.fit_transform(X)
     model = LinearRegression()
     model.fit(X_poly, y)
@@ -95,6 +95,8 @@ cluster_data = DataFrame(
         "预测达标时间": [r["预测达标时间"] for r in valid_results],
     }
 )
+
+cluster_data.to_excel("bmi_clustering_results/聚类分析数据.xlsx", index=False)
 
 # ======================================================
 # 仅对BMI进行聚类分析
@@ -174,8 +176,14 @@ for i in range(best_k_bmi):
     cluster_center = kmeans_bmi.cluster_centers_[i][0]
     plt.axvline(x=cluster_center, color=colors[i % len(colors)], linestyle="--")
 
+    # 计算每一类的95%位线
+    cluster_time_values = cluster_points["预测达标时间"]
+    cluster_time_95 = np.percentile(cluster_time_values, 5)
+    print(cluster_time_95)  # 打印95%位线值
+    plt.axhline(y=float(cluster_time_95), color=colors[i % len(colors)], linestyle="--")
+
 plt.xlabel("BMI值")
-plt.ylabel("预测达标时间 (天)")
+plt.ylabel("预测达标时间 (周)")
 plt.title("BMI聚类与预测达标时间的关系")
 plt.legend()
 plt.grid(True, alpha=0.3)
@@ -311,7 +319,7 @@ for cluster_id in range(best_k_bmi):
     for result in valid_results:
         if result["孕妇代码"] in cluster_pregnants:
             group = result["原始数据"]
-            all_days.extend(group["检测天数"].values)
+            all_days.extend(group["检测孕周"].values)
             all_y_values.extend(group["Y染色体浓度"].values)
 
     # 转换为numpy数组并准备拟合

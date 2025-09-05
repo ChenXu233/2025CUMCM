@@ -1,3 +1,4 @@
+from re import X
 from pandas import read_excel, DataFrame
 from datetime import datetime, timedelta
 from matplotlib import pyplot as plt
@@ -525,6 +526,9 @@ X_week = processed_data["孕周"].values
 X_bmi = processed_data["孕妇BMI"].values
 Y = processed_data["Y染色体浓度"].values
 
+print("数据范围：   孕周：  BMI： Y染色体浓度：")
+print("数据最大值:", np.array(X_week).max(), np.array(X_bmi).max(), np.array(Y).max())
+print("数据最小值:", np.array(X_week).min(), np.array(X_bmi).min(), np.array(Y).min())
 # 执行3D可视化
 visualize_3d(X_week, X_bmi, Y)
 
