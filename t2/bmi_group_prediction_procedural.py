@@ -567,19 +567,21 @@ def error_analysis(
     original_model, original_poly = train_multivariate_model(processed_data)
 
     # 对每个误差水平进行分析
-    for error in error_levels:
-        print(f"\n分析误差水平: {error * 100:.0f}%")
+    for error_level in error_levels:
+        print(f"\n分析误差水平: {error_level * 100:.0f}%")
 
         # 创建带有误差的数据副本
         data_with_error = processed_data.copy()
 
-        # 模拟Y染色体浓度的测量误差（高斯分布）
+        # 模拟Y染色体浓度的测量误差（正态分布）
         np.random.seed(42)  # 保证结果可复现
-        errors = np.random.normal(0, error, size=len(data_with_error))
-
+        error_values = np.random.normal(
+            loc=0, scale=error_level, size=len(data_with_error)
+        )
         # 应用误差，确保浓度在合理范围内(0-1)
         data_with_error["Y染色体浓度"] = np.clip(
-            data_with_error["Y染色体浓度"] + errors,
+            data_with_error["Y染色体浓度"]
+            + data_with_error["Y染色体浓度"] * error_values,
             0.001,  # 避免浓度为0
             0.99,  # 避免浓度为1
         )
@@ -603,11 +605,6 @@ def error_analysis(
         # 添加平均BMI
         avg_bmi = data_with_error.groupby("孕妇代码")["孕妇BMI"].mean()
         error_individual_results_df["平均BMI"] = avg_bmi
-
-        # 过滤掉没有达标时间的记录
-        error_individual_results_df = error_individual_results_df.dropna(
-            subset=["达标时间"]
-        )
 
         # 使用原始优化的分割点进行分组
         error_bmi_groups, error_group_stats = group_by_optimized_bmi(
@@ -656,7 +653,7 @@ def error_analysis(
                     ]
                     group_diff = error_group_5th - original_group_5th
                     group_nipt_diff.append(group_diff)
-            except:
+            except Exception:
                 continue
 
         avg_group_nipt_diff = np.mean(group_nipt_diff) if group_nipt_diff else 0
@@ -664,7 +661,7 @@ def error_analysis(
         # 记录结果
         error_results.append(
             {
-                "error_level": error,
+                "error_level": error_level,
                 "avg_time_diff": avg_diff,
                 "std_time_diff": std_diff,
                 "quantile_diff": quantile_diff,
@@ -679,97 +676,7 @@ def error_analysis(
         print(f"达标时间前5%分位数差异: {quantile_diff:.3f}周")
         print(f"分组最佳NIPT时点平均差异: {avg_group_nipt_diff:.3f}周")
 
-    # 可视化误差分析结果
-    visualize_error_analysis(error_results, individual_results)
-
-    # 保存误差分析结果
-    save_error_analysis_results(error_results, "error_analysis_results.xlsx")
-
     return error_results
-
-
-# 可视化误差分析结果
-def visualize_error_analysis(error_results, individual_results):
-    """可视化误差分析结果"""
-    print("\n=== 可视化误差分析结果 ===")
-
-    # 提取数据用于绘图
-    error_levels = [
-        result["error_level"] * 100 for result in error_results
-    ]  # 转换为百分比
-    avg_time_diffs = [result["avg_time_diff"] for result in error_results]
-    std_time_diffs = [result["std_time_diff"] for result in error_results]
-    quantile_diffs = [result["quantile_diff"] for result in error_results]
-    avg_group_nipt_diffs = [result["avg_group_nipt_diff"] for result in error_results]
-
-    # 创建图表
-    plt.figure(figsize=(15, 10))
-
-    # 1. 误差水平与达标时间差异的关系图
-    plt.subplot(2, 2, 1)
-    plt.plot(error_levels, avg_time_diffs, "o-", color="blue", label="平均差异")
-    plt.fill_between(
-        error_levels,
-        [avg - std for avg, std in zip(avg_time_diffs, std_time_diffs)],
-        [avg + std for avg, std in zip(avg_time_diffs, std_time_diffs)],
-        alpha=0.2,
-        color="blue",
-        label="±标准差",
-    )
-    plt.xlabel("检测误差(%)")
-    plt.ylabel("达标时间平均差异(周)")
-    plt.title("检测误差对达标时间的影响")
-    plt.grid(True)
-    plt.legend()
-
-    # 2. 误差水平与前5%分位数差异的关系图
-    plt.subplot(2, 2, 2)
-    plt.plot(error_levels, quantile_diffs, "o-", color="red")
-    plt.xlabel("检测误差(%)")
-    plt.ylabel("达标时间前5%分位数差异(周)")
-    plt.title("检测误差对最佳NIPT时点的影响")
-    plt.grid(True)
-
-    # 3. 误差水平与分组最佳NIPT时点差异的关系图
-    plt.subplot(2, 2, 3)
-    plt.plot(error_levels, avg_group_nipt_diffs, "o-", color="green")
-    plt.xlabel("检测误差(%)")
-    plt.ylabel("分组最佳NIPT时点平均差异(周)")
-    plt.title("检测误差对分组最佳NIPT时点的影响")
-    plt.grid(True)
-
-    # 4. 误差对潜在风险的影响分析
-    plt.subplot(2, 2, 4)
-    # 计算潜在风险（基于误差导致的达标时间延迟）
-    # 假设延迟超过1周为高风险
-    high_risk_percentages = []
-    for result in error_results:
-        merged_results = pd.merge(
-            individual_results[["平均BMI", "达标时间"]],
-            result["error_individual_results"][["平均BMI", "达标时间"]],
-            on="平均BMI",
-            suffixes=["_original", "_with_error"],
-            how="inner",
-        )
-        merged_results["time_diff"] = (
-            merged_results["达标时间_with_error"] - merged_results["达标时间_original"]
-        )
-        high_risk = (
-            len(merged_results[merged_results["time_diff"] > 1])
-            / len(merged_results)
-            * 100
-        )
-        high_risk_percentages.append(high_risk)
-
-    plt.plot(error_levels, high_risk_percentages, "o-", color="purple")
-    plt.xlabel("检测误差(%)")
-    plt.ylabel("潜在高风险比例(%)")
-    plt.title("检测误差对潜在风险的影响")
-    plt.grid(True)
-
-    plt.tight_layout()
-    plt.savefig("error_analysis_visualization.png", dpi=300, bbox_inches="tight")
-    plt.show()
 
 
 # 保存误差分析结果
@@ -777,29 +684,46 @@ def save_error_analysis_results(
     error_results, output_file="error_analysis_results.xlsx"
 ):
     """保存误差分析结果到Excel文件"""
-    with pd.ExcelWriter(output_file) as writer:
-        # 保存汇总统计
-        summary_data = []
-        for result in error_results:
-            summary_data.append(
-                {
-                    "误差水平(%)": result["error_level"] * 100,
-                    "平均达标时间差异(周)": result["avg_time_diff"],
-                    "达标时间标准差(周)": result["std_time_diff"],
-                    "达标时间前5%分位数差异(周)": result["quantile_diff"],
-                    "分组最佳NIPT时点平均差异(周)": result["avg_group_nipt_diff"],
-                }
-            )
+    # 添加错误处理，确保error_results不为None
+    if error_results is None:
+        print("错误：error_results为None，无法保存结果")
+        return
 
-        summary_df = pd.DataFrame(summary_data)
-        summary_df.to_excel(writer, sheet_name="误差分析汇总", index=False)
+    # 检查error_results是否为空
+    if not error_results:
+        # 即使没有数据，也创建一个空的工作表以避免Excel错误
+        with pd.ExcelWriter(output_file) as writer:
+            empty_df = pd.DataFrame([["无误差分析结果"]], columns=["说明"])
+            empty_df.to_excel(writer, sheet_name="误差分析汇总", index=False)
+        print(f"已创建空的误差分析结果文件: {output_file}")
+        return
 
-        # 为每个误差水平保存详细分组统计
-        for i, result in enumerate(error_results):
-            sheet_name = f"误差_{result['error_level'] * 100:.0f}%_分组统计"
-            result["error_group_stats"].to_excel(writer, sheet_name=sheet_name)
+    try:
+        with pd.ExcelWriter(output_file) as writer:
+            # 保存汇总统计
+            summary_data = []
+            for result in error_results:
+                summary_data.append(
+                    {
+                        "误差水平(%)": result["error_level"] * 100,
+                        "平均达标时间差异(周)": result["avg_time_diff"],
+                        "达标时间标准差(周)": result["std_time_diff"],
+                        "达标时间前5%分位数差异(周)": result["quantile_diff"],
+                        "分组最佳NIPT时点平均差异(周)": result["avg_group_nipt_diff"],
+                    }
+                )
 
-    print(f"误差分析结果已保存到 {output_file}")
+            summary_df = pd.DataFrame(summary_data)
+            summary_df.to_excel(writer, sheet_name="误差分析汇总", index=False)
+
+            # 为每个误差水平保存详细分组统计
+            for i, result in enumerate(error_results):
+                sheet_name = f"误差_{result['error_level'] * 100:.0f}%_分组统计"
+                result["error_group_stats"].to_excel(writer, sheet_name=sheet_name)
+
+        print(f"误差分析结果已保存到 {output_file}")
+    except Exception as e:
+        print(f"保存误差分析结果时出错: {str(e)}")
 
 
 # 主函数
@@ -869,6 +793,7 @@ def main(file_path="./data/附件.xlsx", threshold=default_threshold):
     error_results = error_analysis(
         processed_data, individual_results, optimized_b, threshold
     )
+    save_error_analysis_results(error_results)
 
 
 # 执行主函数
