@@ -399,8 +399,8 @@ def save_results(
     print(f"结果已保存到 {output_file}")
 
 
-def loss(b, individual_results, time_weight=0.99):
-    """损失函数：计算每个分割区间内的孕妇Y染色体满足条件的前5%分位数加权和，聚类思想
+def loss(b, individual_results, time_weight=0.99, quantile=0.05):
+    """损失函数：计算每个分割区间内的孕妇Y染色体满足条件的前N%分位数加权和，聚类思想
 
     参数:
     b: BMI分割点列表，如 [28, 32, 36]
@@ -408,6 +408,7 @@ def loss(b, individual_results, time_weight=0.99):
     time_weight: 时间损失的权重（范围0-1），默认为0.99
                 - time_weight > 0.5: 时间损失目标优先于聚类损失目标
                 - time_weight < 0.5: 聚类损失目标优先于时间损失目标
+    quantile: 分位数参数，默认为0.05（5%）
 
     返回:
     归一化后的加权损失值（范围在0-1之间）
@@ -451,14 +452,14 @@ def loss(b, individual_results, time_weight=0.99):
         if len(group_data) == 0:
             continue
 
-        # 计算该分组的前5%分位数
-        quantile_5 = group_data["达标时间"].quantile(0.05)
+        # 计算该分组的前N%分位数（根据传入的quantile参数）
+        quantile_value = group_data["达标时间"].quantile(quantile)
 
         # 计算权重（该分组人数占总人数的比例）
         weight = len(group_data) / total_count
 
         # 累加加权损失
-        loss_value += quantile_5 * weight
+        loss_value += quantile_value * weight
 
         # 计算组内BMI方差（聚类思想）
         if len(group_data) > 1:
@@ -502,6 +503,101 @@ def loss(b, individual_results, time_weight=0.99):
     )
 
     return final_loss
+
+
+def verify_different_quantiles(
+    b, individual_results, time_weight=0.99, quantile_list=[0.01, 0.05, 0.1, 0.15, 0.2]
+):
+    """循环验证不同分位数参数的效果，并优化输出每组%位置的达标时间
+
+    参数:
+    b: BMI分割点列表，如 [28, 32, 36]
+    individual_results: 包含每个孕妇平均BMI和达标时间的数据框
+    time_weight: 时间损失的权重（范围0-1），默认为0.99
+    quantile_list: 要测试的分位数列表，默认为[0.01, 0.05, 0.1, 0.15, 0.2]
+
+    返回:
+    不同分位数下的损失值和达标时间信息
+    """
+    # 确保分割点按升序排列
+    b = sorted(b)
+
+    # 根据分割点将BMI分组
+    def get_bmi_group(bmi_value):
+        for i, point in enumerate(b):
+            if bmi_value < point:
+                return i
+        return len(b)
+
+    # 应用分组
+    grouped_results = individual_results.copy()
+    grouped_results["BMI分组"] = grouped_results["平均BMI"].apply(get_bmi_group)
+
+    # 计算总人数
+    total_count = len(grouped_results)
+
+    # 存储不同分位数下的结果
+    results = {}
+
+    # 输出表头
+    print(f"{'分位数(%)':<12}{'加权达标时间':<15}{'总损失值':<12}")
+    print("=" * 40)
+
+    # 循环测试每个分位数
+    for q in quantile_list:
+        # 计算当前分位数下的损失值
+        current_loss = loss(b, individual_results, time_weight, q)
+
+        # 计算加权达标时间
+        weighted_time = 0
+        group_info = []
+
+        for group_id in range(len(b) + 1):
+            # 获取该分组的数据
+            group_data = grouped_results[grouped_results["BMI分组"] == group_id]
+            if len(group_data) == 0:
+                continue
+
+            # 计算该分组的分位数
+            quantile_time = group_data["达标时间"].quantile(q)
+
+            # 计算权重（该分组人数占总人数的比例）
+            weight = len(group_data) / total_count
+
+            # 累加加权时间
+            weighted_time += quantile_time * weight
+
+            # 记录分组信息
+            bmi_min = group_data["平均BMI"].min() if len(group_data) > 0 else 0
+            bmi_max = group_data["平均BMI"].max() if len(group_data) > 0 else 0
+            group_info.append(
+                {
+                    "group_id": group_id,
+                    "bmi_range": f"{bmi_min:.1f}-{bmi_max:.1f}",
+                    "count": len(group_data),
+                    "quantile_time": quantile_time,
+                    "weight": weight,
+                }
+            )
+
+        # 存储结果
+        results[q] = {
+            "loss": current_loss,
+            "weighted_time": weighted_time,
+            "group_info": group_info,
+        }
+
+        # 输出当前分位数的结果
+        print(f"{q * 100:<12.1f}{weighted_time:<15.2f}{current_loss:<12.6f}")
+
+        # 输出分组详情
+        for info in group_info:
+            print(
+                f"  分组{info['group_id']} (BMI: {info['bmi_range']}): {info['count']}人, {q * 100:.1f}%位置达标时间 = {info['quantile_time']:.2f}周"
+            )
+        print()
+
+    return results
 
 
 # 使用优化后的BMI分割点进行分组
