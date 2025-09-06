@@ -7,6 +7,7 @@ from sklearn.model_selection import train_test_split, GridSearchCV
 from sklearn.preprocessing import StandardScaler
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
+from sklearn.svm import SVC
 from sklearn.metrics import (
     classification_report,
     confusion_matrix,
@@ -21,6 +22,7 @@ from sklearn.pipeline import Pipeline
 import xgboost as xgb
 import warnings
 import joblib
+from inspect import cleandoc
 
 warnings.filterwarnings("ignore")
 RANDOM_STATE = 42
@@ -40,7 +42,17 @@ class FetalAnomalyDetectorPerChromosome:
     def load_data(self, file_path):
         """加载数据"""
         try:
-            df = pd.read_excel(file_path, sheet_name="女胎检测数据")
+            # 读取女胎检测数据
+            df_female = pd.read_excel(file_path, sheet_name="女胎检测数据")
+            df_female["性别"] = 1  # 添加性别标识
+
+            # 读取男胎检测数据
+            df_male = pd.read_excel(file_path, sheet_name="男胎检测数据")
+            df_male["性别"] = 0  # 添加性别标识
+
+            # 合并两个DataFrame
+            df = pd.concat([df_female, df_male], ignore_index=True)
+
             print(f"成功加载数据，共{len(df)}行{len(df.columns)}列")
             return df
         except Exception as e:
@@ -151,6 +163,12 @@ class FetalAnomalyDetectorPerChromosome:
                 "染色体的非整倍体"
             ].apply(lambda x: 1 if pd.notna(x) and chrom in str(x) else 0)
 
+        processed_data["胎儿是否健康"] = processed_data["胎儿是否健康"].apply(
+            lambda x: 1 if x == "是" else 0
+        )
+
+        # 9. 特征选择
+
         # 选择特征列
         feature_columns = [
             "孕妇BMI",
@@ -170,6 +188,8 @@ class FetalAnomalyDetectorPerChromosome:
             "被过滤掉读段数的比例",
             "孕妇年龄",
             "检测孕周",
+            "性别",
+            "胎儿是否健康",
         ]
 
         # 确保所有特征列都存在
@@ -240,6 +260,19 @@ class FetalAnomalyDetectorPerChromosome:
                     ),
                 ]
             ),
+            "svm": Pipeline(
+                [
+                    ("scaler", StandardScaler()),
+                    (
+                        "classifier",
+                        SVC(
+                            probability=True,
+                            random_state=RANDOM_STATE,
+                            kernel="linear",
+                        ),
+                    ),
+                ]
+            ),
         }
 
         param_grids = {
@@ -256,6 +289,10 @@ class FetalAnomalyDetectorPerChromosome:
                 "classifier__C": [i / 10 for i in range(1, 1000, 10)],
                 "classifier__penalty": ["l1", "l2"],
                 "classifier__solver": ["liblinear"],
+            },
+            "svm": {
+                "classifier__C": [i / 10 for i in range(1, 1000, 10)],
+                "classifier__kernel": ["linear", "rbf"],
             },
         }
 
@@ -520,7 +557,7 @@ class FetalAnomalyDetectorPerChromosome:
         if chromosome not in self.models:
             raise ValueError(f"未为{chromosome}号染色体训练模型")
 
-        logic = f"""
+        logic = cleandoc(f"""
         {chromosome}号染色体异常判定方法：
         
         1. 关键特征分析：
@@ -539,7 +576,7 @@ class FetalAnomalyDetectorPerChromosome:
         - {chromosome}号染色体的Z值偏离正常范围
         - 测序数据质量指标（如比对率、重复读段比例等）
         - 孕妇的BMI等生理指标
-        """
+        """)
 
         # 获取特征重要性信息
         model = self.models[chromosome][list(self.models[chromosome].keys())[0]][
