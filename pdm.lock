@@ -5,7 +5,7 @@
 groups = ["default"]
 strategy = []
 lock_version = "4.5.0"
-content_hash = "sha256:03b0992999685cec4b1f1ce49611ca9901ad629575f0e4e1fd8673b56aad8ceb"
+content_hash = "sha256:3d8f577e300879e044bbb9a6ec50ab94f0438a7e86ccbee07161a4ea708f02eb"
 
 [[metadata.targets]]
 requires_python = "==3.12.*"
@@ -282,6 +282,20 @@ files = [
     {file = "scipy-1.16.1-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:e8fd15fc5085ab4cca74cb91fe0a4263b1f32e4420761ddae531ad60934c2119"},
     {file = "scipy-1.16.1-cp312-cp312-win_amd64.whl", hash = "sha256:f7b8013c6c066609577d910d1a2a077021727af07b6fab0ee22c2f901f22352a"},
     {file = "scipy-1.16.1.tar.gz", hash = "sha256:44c76f9e8b6e8e488a586190ab38016e4ed2f8a038af7cd3defa903c0a2238b3"},
+]
+
+[[package]]
+name = "seaborn"
+version = "0.13.2"
+summary = ""
+dependencies = [
+    "matplotlib",
+    "numpy",
+    "pandas",
+]
+files = [
+    {file = "seaborn-0.13.2-py3-none-any.whl", hash = "sha256:636f8336facf092165e27924f223d3c62ca560b1f2bb5dff7ab7fad265361987"},
+    {file = "seaborn-0.13.2.tar.gz", hash = "sha256:93e60a40988f4d65e9f4885df477e2fdaff6b73a9ded434c1ab356dd57eefff7"},
 ]
 
 [[package]]

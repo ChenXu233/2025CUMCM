@@ -1,4 +1,3 @@
-from re import X
 from pandas import read_excel, DataFrame
 from datetime import datetime, timedelta
 from matplotlib import pyplot as plt
@@ -49,7 +48,7 @@ def preprocess_data(data: DataFrame):
         if time[1]:
             day += int(time[1])
         days.append(day)
-    data["孕周"] = [i / 7 for i in days]
+    data["检测孕周"] = [i / 7 for i in days]
 
     # 5. 采用箱线图法（IQR准则）将GC含量异常值删除
     q1 = data["GC含量"].quantile(0.25)  # 计算下四分位数
@@ -403,7 +402,6 @@ def plot_individual_regressions(X_week, X_bmi, Y, linear_bmi_model, poly3_week_m
 
     # 1. 孕周与Y染色体浓度的关系（控制BMI为平均值）
     ax1 = axes[0]
-    bmi_mean = X_bmi.mean()
 
     x_range = np.linspace(X_week.min(), X_week.max(), 100)
 
@@ -443,7 +441,6 @@ def plot_individual_regressions(X_week, X_bmi, Y, linear_bmi_model, poly3_week_m
 
     # 2. BMI与Y染色体浓度的关系
     ax2 = axes[1]
-    week_mean = X_week.mean()
 
     bmi_range = np.linspace(X_bmi.min(), X_bmi.max(), 100).reshape(-1, 1)
 
@@ -502,7 +499,7 @@ def print_regression_expressions(linear_bmi_model, poly3_week_model, combined_mo
 # 数据预处理
 processed_data = preprocess_data(data.copy())
 
-X_week = processed_data["孕周"].values
+X_week = processed_data["检测孕周"].values
 X_bmi = processed_data["孕妇BMI"].values
 Y = processed_data["Y染色体浓度"].values
 

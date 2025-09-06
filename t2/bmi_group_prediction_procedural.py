@@ -1,4 +1,3 @@
-from matplotlib.pylab import rand
 import pandas as pd
 import numpy as np
 from sklearn.linear_model import LinearRegression
@@ -6,6 +5,7 @@ from sklearn.preprocessing import PolynomialFeatures
 import matplotlib.pyplot as plt
 from datetime import datetime, timedelta
 import warnings
+from scipy.optimize import minimize
 
 warnings.filterwarnings("ignore")
 # 设置中文显示
@@ -219,10 +219,6 @@ def group_by_bmi(individual_results):
         "方法分布",
     ]
 
-    # 添加分组标签
-    group_labels = {0: "[20,28)", 1: "[28,32)", 2: "[32,36)", 3: "[36,40)", 4: "40以上"}
-    group_stats.insert(0, "分组标签", [group_labels[i] for i in group_stats.index])
-
     print("BMI分组数量: 5")
     return bmi_groups, group_stats
 
@@ -232,11 +228,9 @@ def visualize_results(bmi_groups, group_stats):
     """可视化结果"""
 
     # 创建图表
-    plt.figure(figsize=(15, 10))
+    plt.figure(figsize=(10, 10))
 
     # 1. BMI与达标时间的散点图，按分组着色
-    plt.subplot(2, 2, 1)
-    colors = ["r", "g", "b", "c", "m", "y", "k"]
 
     # 获取有效的分组ID（确保索引存在）
     valid_group_ids = []
@@ -248,71 +242,26 @@ def visualize_results(bmi_groups, group_stats):
         group_data = bmi_groups[bmi_groups["BMI分组"] == group_id]
         group_data.sort_values("达标时间")
 
-        # 获取分组标签或使用默认标签
-        group_label = group_stats.loc[group_id].get("分组标签", f"分组 {idx + 1}")
-
-        plt.scatter(
-            group_data["平均BMI"],
-            group_data["达标时间"],
-            c=colors[idx % len(colors)],
-            alpha=0.6,
-            label=group_label,
-        )
+        group_label = group_stats.loc[group_id].get("BMI分组", f"分组 {idx + 1}")
 
         # 前95%位置数据达标区间
         h = group_data["达标时间"].quantile(0.05)
         print(f"{group_label} 95%位置达标时间: {h}")
-        plt.axhline(
-            y=h,
-            color=colors[idx % len(colors)],
-            linestyle="--",
-            label=f"{group_label} 95%达标时间",
+        plt.scatter(
+            group_data["平均BMI"],
+            group_data["达标时间"],
+            alpha=0.6,
+            label=f" {group_label} 95%达标时间：{h:.2f}周",
         )
-
-        # 拟合每组的曲线
-        X = np.array(group_data["平均BMI"]).reshape(-1, 1)
-        y = np.array(group_data["达标时间"])
-        if len(y) > 0 and y.any():
-            model = LinearRegression()
-            model.fit(X, y)
-
-            # 预测
-            x_pred = np.linspace(X.min(), X.max(), 100).reshape(-1, 1)
-            y_pred = model.predict(x_pred)
-
-            plt.plot(x_pred, y_pred, colors[idx % len(colors)] + "-", alpha=0.8)
 
     plt.xlabel("BMI")
     plt.ylabel("达标时间（周）")
     plt.title("BMI分组与最早达标时间的关系")
     plt.legend()
-
-    # 2. BMI分布图
-    plt.subplot(2, 2, 2)
-    for idx, group_id in enumerate(valid_group_ids):
-        group_data = bmi_groups[bmi_groups["BMI分组"] == group_id]
-        group_label = group_stats.loc[group_id].get("分组标签", f"分组 {idx + 1}")
-        plt.hist(group_data["平均BMI"], bins=15, alpha=0.5, label=group_label)
-
-    plt.xlabel("BMI")
-    plt.ylabel("频率")
-    plt.title("BMI分布")
-    plt.legend()
-
-    # 3. 达标时间分布图
-    plt.subplot(2, 2, 3)
-    for idx, group_id in enumerate(valid_group_ids):
-        group_data = bmi_groups[bmi_groups["BMI分组"] == group_id]
-        group_label = group_stats.loc[group_id].get("分组标签", f"分组 {idx + 1}")
-        plt.hist(group_data["达标时间"], bins=15, alpha=0.5, label=group_label)
-
-    plt.xlabel("达标时间（天）")
-    plt.ylabel("频率")
-    plt.title("达标时间分布")
-    plt.legend()
+    plt.savefig("bmi_reach_time_scatter.png", dpi=300, bbox_inches="tight")
+    plt.show()
 
     # 4. 分组统计信息表格
-    plt.subplot(2, 2, 4)
     plt.axis("tight")
     plt.axis("off")
 
@@ -321,21 +270,21 @@ def visualize_results(bmi_groups, group_stats):
     for idx, group_id in enumerate(valid_group_ids):
         try:
             stats = group_stats.loc[group_id]
-            group_label = stats.get("分组标签", f"分组 {idx + 1}")
+            group_label = group_stats.loc[group_id].get("BMI分组", f"分组 {idx + 1}")
 
-            # 确保访问的列存在
+            # 获取当前分组的数据
+            group_data = bmi_groups[bmi_groups["BMI分组"] == group_id]
+
+            # 计算达标时间前5%分位数
+            time_5th_percentile = group_data["达标时间"].quantile(0.05)
+
+            # 获取平均BMI
             avg_bmi = stats.get("平均BMI", 0)
-            bmi_std = stats.get("BMI标准差", 0)
-            bmi_min = stats.get("BMI最小值", 0)
-            bmi_max = stats.get("BMI最大值", 0)
-            avg_time = stats.get("平均达标时间", 0)
-            time_std = stats.get("达标时间标准差", 0)
 
             row = [
                 group_label,
-                f"{avg_bmi:.2f} ± {bmi_std:.2f}",
-                f"{bmi_min:.2f} - {bmi_max:.2f}",
-                f"{avg_time:.2f} ± {time_std:.2f}",
+                f"{avg_bmi:.2f}",
+                f"{time_5th_percentile:.2f}",
             ]
             table_data.append(row)
         except Exception as e:
@@ -346,7 +295,7 @@ def visualize_results(bmi_groups, group_stats):
     if table_data:
         table = plt.table(
             cellText=table_data,
-            colLabels=["分组", "平均BMI", "BMI范围", "平均达标时间"],
+            colLabels=["BMI分组", "平均BMI", "达标时间前5%分位数"],
             cellLoc="center",
             loc="center",
         )
@@ -355,7 +304,7 @@ def visualize_results(bmi_groups, group_stats):
         plt.title("BMI分组统计信息")
 
     plt.tight_layout()
-    plt.savefig("bmi_group_analysis.png", dpi=300, bbox_inches="tight")
+    plt.savefig("bmi_reach_time_scatter2.png", dpi=300, bbox_inches="tight")
     plt.show()
 
 
@@ -381,16 +330,18 @@ def save_results(
     print(f"结果已保存到 {output_file}")
 
 
-def loss(b, individual_results, threshold=default_threshold):
-    """损失函数：计算每个分割区间内的孕妇Y染色体满足条件的前5%分位数加权和
+def loss(b, individual_results, time_weight=0.99):
+    """损失函数：计算每个分割区间内的孕妇Y染色体满足条件的前5%分位数加权和，聚类思想
 
     参数:
     b: BMI分割点列表，如 [28, 32, 36]
     individual_results: 包含每个孕妇平均BMI和达标时间的数据框
-    threshold: Y染色体浓度阈值，默认为0.04
+    time_weight: 时间损失的权重（范围0-1），默认为0.99
+                - time_weight > 0.5: 时间损失目标优先于聚类损失目标
+                - time_weight < 0.5: 聚类损失目标优先于时间损失目标
 
     返回:
-    加权损失值
+    归一化后的加权损失值（范围在0-1之间）
     """
     # 确保分割点按升序排列
     b = sorted(b)
@@ -409,19 +360,21 @@ def loss(b, individual_results, threshold=default_threshold):
     # 计算总人数
     total_count = len(grouped_results)
 
-    lengthes = []
+    length = []
 
     for i in range(len(b)):
         if i == 0:
-            lengthes.append(b[i] - 20)
+            length.append(b[i] - 20)
         else:
-            lengthes.append(b[i] - b[i - 1])
+            length.append(b[i] - b[i - 1])
 
     # 长度方差
-    R = np.var(lengthes)
+    R = np.var(length)
 
     # 计算每个分组的前5%分位数和权重
     loss_value = 0
+    # 聚类损失（组内方差之和）
+    cluster_loss = 0
 
     for group_id in range(len(b) + 1):
         # 获取该分组的数据
@@ -438,101 +391,48 @@ def loss(b, individual_results, threshold=default_threshold):
         # 累加加权损失
         loss_value += quantile_5 * weight
 
-    return loss_value + R * 75
+        # 计算组内BMI方差（聚类思想）
+        if len(group_data) > 1:
+            bmi_variance = group_data["平均BMI"].var()
+            cluster_loss += bmi_variance * weight  # 加权组内方差
+        else:
+            cluster_loss += 0.01 * weight  # 单个样本的方差接近0，用0.01代替
 
+    # 归一化三个变量
+    # 1. 归一化达标时间前5%分位数的加权和
+    # 假设达标时间范围在10到30周之间
+    time_min, time_max = 10, 30
+    normalized_loss_value = (loss_value - time_min) / (time_max - time_min)
+    normalized_loss_value = max(0, min(1, normalized_loss_value))  # 确保在0-1范围内
 
-# 模拟退火算法优化BMI分割点
-def simulated_annealing(
-    individual_results,
-    n=3,
-    search_range=(20, 40),
-    initial_temp=600.0,
-    cooling_rate=0.95,
-    max_iterations=1000,
-    min_temp=0.1,
-):
-    """使用模拟退火算法优化BMI分割点
+    # 2. 归一化组内BMI方差的加权和
+    # 计算个体结果中BMI的全局方差作为参考值
+    global_bmi_variance = individual_results["平均BMI"].var()
+    normalized_cluster_loss = (
+        cluster_loss / global_bmi_variance if global_bmi_variance > 0 else 0
+    )
+    normalized_cluster_loss = max(0, min(1, normalized_cluster_loss))  # 确保在0-1范围内
 
-    参数:
-    individual_results: 包含每个孕妇平均BMI和达标时间的数据框
-    n: 分割点数量，默认为3
-    search_range: 搜索范围，默认为(20, 40)
-    initial_temp: 初始温度，默认为100.0
-    cooling_rate: 冷却率，默认为0.95
-    max_iterations: 最大迭代次数，默认为1000
-    min_temp: 最小温度，默认为0.1
+    # 3. 归一化分割点之间长度的方差
+    # 计算理论最大可能的方差值作为参考
+    # 对于n个分割点，最大方差出现在分割点尽可能分散的情况下
+    max_possible_length_var = np.var(
+        [20 + (i + 1) * (20 / (len(b) + 1)) for i in range(len(b))]
+    )
+    normalized_R = R / max_possible_length_var if max_possible_length_var > 0 else 0
+    normalized_R = max(float(0), min(float(1), float(normalized_R)))  # 确保在0-1范围内
 
-    返回:
-    最优分割点列表和最优损失值
-    """
-    import math
-    import random
+    # 加权组合归一化后的损失值
+    # 计算聚类和范围方差的组合权重
+    other_weight = (1 - time_weight) / 2
 
-    # random.seed(45)
-    # 获取BMI范围
-    min_bmi, max_bmi = search_range
+    final_loss = (
+        time_weight * normalized_loss_value
+        + other_weight * normalized_cluster_loss
+        + other_weight * normalized_R
+    )
 
-    # 生成初始解（对数分割点）
-    current_solution = [
-        min_bmi + (max_bmi - min_bmi) / (n + 1) * (i + 1) for i in range(n)
-    ]
-
-    current_loss = loss(current_solution, individual_results)
-
-    # 记录最优解
-    best_solution = current_solution.copy()
-    best_loss = current_loss
-
-    # 当前温度
-    temp = initial_temp
-
-    # 迭代计数器
-    iteration = 0
-
-    # 模拟退火过程
-    while temp > min_temp and iteration < max_iterations:
-        # 生成新解（随机调整一个分割点）
-        new_solution = current_solution.copy()
-        index = random.randint(0, n - 1)
-
-        # 随机调整分割点，调整幅度与温度成正比
-        adjustment = (random.random() - 0.5) * temp * 0.1
-        new_solution[index] += adjustment
-
-        # 确保分割点在有效范围内
-        new_solution[index] = max(
-            min_bmi + 0.1, min(new_solution[index], max_bmi - 0.1)
-        )
-        new_solution = sorted(new_solution)
-
-        # 计算新解的损失值
-        new_loss = loss(new_solution, individual_results)
-
-        # 计算损失差值
-        loss_diff = new_loss - current_loss
-
-        # 决定是否接受新解
-        if loss_diff < 0 or random.random() < math.exp(-loss_diff / temp):
-            current_solution = new_solution.copy()
-            current_loss = new_loss
-
-            # 更新最优解
-            if current_loss < best_loss:
-                best_solution = current_solution.copy()
-                best_loss = current_loss
-
-        # 降低温度
-        temp *= cooling_rate
-        iteration += 1
-
-        # 每1次迭代打印一次进度
-        if iteration % 1 == 0:
-            print(
-                f"迭代 {iteration}, 温度: {temp:.2f}, 当前损失: {current_loss:.4f}, 最优损失: {best_loss:.4f}"
-            )
-
-    print(f"模拟退火优化完成，共迭代 {iteration} 次")
-    return best_solution, best_loss
+    return final_loss
 
 
 # 使用优化后的BMI分割点进行分组
@@ -576,20 +476,334 @@ def group_by_optimized_bmi(individual_results, optimized_b):
     group_stats["BMI范围"] = group_stats.apply(
         lambda row: f"{row['BMI最小值']:.2f} - {row['BMI最大值']:.2f}", axis=1
     )
+    # 为每个分组创建BMI
+    bmi_labels = []
+    if len(optimized_b) > 0:
+        bmi_labels.append(f"< {optimized_b[0]:.2f}")
+        for i in range(len(optimized_b) - 1):
+            bmi_labels.append(f"{optimized_b[i]:.2f} - {optimized_b[i + 1]:.2f}")
+        bmi_labels.append(f">= {optimized_b[-1]:.2f}")
+    else:
+        bmi_labels.append("所有BMI")
 
-    # 添加分组标签
-    group_labels = {
-        i: f"[{'<'.join([f'{b:.1f}' for b in sorted(optimized_b)[:i]])}{'<' if i < len(optimized_b) else '+'}"
-        for i in range(len(optimized_b) + 1)
-    }
-    group_stats.insert(0, "分组标签", [group_labels[i] for i in group_stats.index])
+    # 确保标签数量与分组数量匹配
+    if len(bmi_labels) == len(group_stats):
+        group_stats["BMI分组"] = bmi_labels
+    else:
+        print(f"警告: 标签数量({len(bmi_labels)})与分组数量({len(group_stats)})不匹配")
+        # 创建与分组数量相同的标签
+        group_stats["BMI分组"] = [f"分组 {i + 1}" for i in range(len(group_stats))]
 
     print(f"优化后的BMI分组数量: {len(group_stats)}")
     return bmi_groups, group_stats
 
 
+def optimize_with_scipy(
+    individual_results,
+    n=3,
+    search_range=(20, 40),
+):
+    """使用SciPy优化函数优化BMI分割点"""
+    min_bmi, max_bmi = search_range
+
+    # 初始解生成函数
+    def generate_initial_solution():
+        # 从individual_results中提取BMI数据
+        bmi_data = individual_results["平均BMI"].values
+
+        # 计算百分位数作为分割点
+        # 例如，如果n=3，则计算25%、50%、75%分位数作为分割点
+        # 这样可以确保每个组的人数大致相等
+        percentiles = np.linspace(100 / (n + 1), 100 * n / (n + 1), n)
+        initial = np.percentile(bmi_data, percentiles)
+
+        # 确保分割点在合理范围内
+        initial = np.clip(initial, min_bmi, max_bmi)
+
+        return np.sort(initial)
+
+    # 目标函数包装器（适配minimize要求）
+    def objective_function(x):
+        return loss(x, individual_results)
+
+    # 边界条件：确保分割点在范围内且递增
+    bounds = [(min_bmi + 0.5, max_bmi - 0.5) for _ in range(n)]
+
+    # 使用SLSQP方法进行优化（支持边界约束）
+    result = minimize(
+        fun=objective_function,
+        x0=generate_initial_solution(),
+        method="SLSQP",
+        bounds=bounds,
+        options={"maxiter": 1000, "disp": True},
+    )
+
+    if result.success:
+        optimized_b = np.sort(result.x)
+        best_loss = result.fun
+        print(f"优化成功，迭代次数: {result.nit}")
+    else:
+        print(f"优化失败: {result.message}")
+        optimized_b = generate_initial_solution()
+        best_loss = objective_function(optimized_b)
+
+    return optimized_b, best_loss
+
+
+# 误差分析函数
+def error_analysis(
+    processed_data, individual_results, optimized_b, threshold=default_threshold
+):
+    """分析检测误差对结果的影响"""
+    print("\n=== 开始误差分析 ===")
+
+    # 定义不同的误差水平
+    error_levels = [0.01, 0.03, 0.05, 0.07, 0.1]  # 1%, 3%, 5%, 7%, 10%
+
+    # 存储不同误差水平下的结果
+    error_results = []
+
+    # 训练原始模型用于比较
+    original_model, original_poly = train_multivariate_model(processed_data)
+
+    # 对每个误差水平进行分析
+    for error in error_levels:
+        print(f"\n分析误差水平: {error * 100:.0f}%")
+
+        # 创建带有误差的数据副本
+        data_with_error = processed_data.copy()
+
+        # 模拟Y染色体浓度的测量误差（高斯分布）
+        np.random.seed(42)  # 保证结果可复现
+        errors = np.random.normal(0, error, size=len(data_with_error))
+
+        # 应用误差，确保浓度在合理范围内(0-1)
+        data_with_error["Y染色体浓度"] = np.clip(
+            data_with_error["Y染色体浓度"] + errors,
+            0.001,  # 避免浓度为0
+            0.99,  # 避免浓度为1
+        )
+
+        # 使用带误差的数据重新计算达标时间
+        print("使用带误差的数据重新计算达标时间...")
+        model_with_error, poly_with_error = train_multivariate_model(data_with_error)
+
+        # 计算个体达标时间
+        error_individual_results = data_with_error.groupby("孕妇代码").apply(
+            lambda group: calculate_reach_time(
+                group, threshold, model_with_error, poly_with_error
+            )
+        )
+
+        # 转换为DataFrame
+        error_individual_results_df = pd.DataFrame(
+            list(error_individual_results), index=error_individual_results.index
+        )
+
+        # 添加平均BMI
+        avg_bmi = data_with_error.groupby("孕妇代码")["孕妇BMI"].mean()
+        error_individual_results_df["平均BMI"] = avg_bmi
+
+        # 过滤掉没有达标时间的记录
+        error_individual_results_df = error_individual_results_df.dropna(
+            subset=["达标时间"]
+        )
+
+        # 使用原始优化的分割点进行分组
+        error_bmi_groups, error_group_stats = group_by_optimized_bmi(
+            error_individual_results_df, optimized_b
+        )
+
+        # 计算原始和带误差数据的差异
+        # 合并原始和误差结果以便比较
+        merged_results = pd.merge(
+            individual_results[["平均BMI", "达标时间"]],
+            error_individual_results_df[["平均BMI", "达标时间"]],
+            on="平均BMI",
+            suffixes=["_original", "_with_error"],
+            how="inner",
+        )
+
+        # 计算达标时间差异
+        merged_results["time_diff"] = (
+            merged_results["达标时间_with_error"] - merged_results["达标时间_original"]
+        )
+
+        # 统计差异信息
+        avg_diff = merged_results["time_diff"].mean()
+        std_diff = merged_results["time_diff"].std()
+
+        # 计算误差对达标时间前5%分位数的影响
+        original_5th_quantile = individual_results["达标时间"].quantile(0.05)
+        error_5th_quantile = error_individual_results_df["达标时间"].quantile(0.05)
+        quantile_diff = error_5th_quantile - original_5th_quantile
+
+        # 计算误差对最佳NIPT时点的影响
+        # 对于每个BMI分组，比较原始和带误差数据的最佳时点
+        group_nipt_diff = []
+        for group_id in error_group_stats.index:
+            try:
+                original_group = individual_results[
+                    individual_results["平均BMI"].between(
+                        error_group_stats.loc[group_id, "BMI最小值"],
+                        error_group_stats.loc[group_id, "BMI最大值"],
+                    )
+                ]
+                if len(original_group) > 0:
+                    original_group_5th = original_group["达标时间"].quantile(0.05)
+                    error_group_5th = error_group_stats.loc[
+                        group_id, "达标时间5%分位数"
+                    ]
+                    group_diff = error_group_5th - original_group_5th
+                    group_nipt_diff.append(group_diff)
+            except:
+                continue
+
+        avg_group_nipt_diff = np.mean(group_nipt_diff) if group_nipt_diff else 0
+
+        # 记录结果
+        error_results.append(
+            {
+                "error_level": error,
+                "avg_time_diff": avg_diff,
+                "std_time_diff": std_diff,
+                "quantile_diff": quantile_diff,
+                "avg_group_nipt_diff": avg_group_nipt_diff,
+                "error_individual_results": error_individual_results_df,
+                "error_group_stats": error_group_stats,
+            }
+        )
+
+        print(f"平均达标时间差异: {avg_diff:.3f}周")
+        print(f"达标时间标准差变化: {std_diff:.3f}周")
+        print(f"达标时间前5%分位数差异: {quantile_diff:.3f}周")
+        print(f"分组最佳NIPT时点平均差异: {avg_group_nipt_diff:.3f}周")
+
+    # 可视化误差分析结果
+    visualize_error_analysis(error_results, individual_results)
+
+    # 保存误差分析结果
+    save_error_analysis_results(error_results, "error_analysis_results.xlsx")
+
+    return error_results
+
+
+# 可视化误差分析结果
+def visualize_error_analysis(error_results, individual_results):
+    """可视化误差分析结果"""
+    print("\n=== 可视化误差分析结果 ===")
+
+    # 提取数据用于绘图
+    error_levels = [
+        result["error_level"] * 100 for result in error_results
+    ]  # 转换为百分比
+    avg_time_diffs = [result["avg_time_diff"] for result in error_results]
+    std_time_diffs = [result["std_time_diff"] for result in error_results]
+    quantile_diffs = [result["quantile_diff"] for result in error_results]
+    avg_group_nipt_diffs = [result["avg_group_nipt_diff"] for result in error_results]
+
+    # 创建图表
+    plt.figure(figsize=(15, 10))
+
+    # 1. 误差水平与达标时间差异的关系图
+    plt.subplot(2, 2, 1)
+    plt.plot(error_levels, avg_time_diffs, "o-", color="blue", label="平均差异")
+    plt.fill_between(
+        error_levels,
+        [avg - std for avg, std in zip(avg_time_diffs, std_time_diffs)],
+        [avg + std for avg, std in zip(avg_time_diffs, std_time_diffs)],
+        alpha=0.2,
+        color="blue",
+        label="±标准差",
+    )
+    plt.xlabel("检测误差(%)")
+    plt.ylabel("达标时间平均差异(周)")
+    plt.title("检测误差对达标时间的影响")
+    plt.grid(True)
+    plt.legend()
+
+    # 2. 误差水平与前5%分位数差异的关系图
+    plt.subplot(2, 2, 2)
+    plt.plot(error_levels, quantile_diffs, "o-", color="red")
+    plt.xlabel("检测误差(%)")
+    plt.ylabel("达标时间前5%分位数差异(周)")
+    plt.title("检测误差对最佳NIPT时点的影响")
+    plt.grid(True)
+
+    # 3. 误差水平与分组最佳NIPT时点差异的关系图
+    plt.subplot(2, 2, 3)
+    plt.plot(error_levels, avg_group_nipt_diffs, "o-", color="green")
+    plt.xlabel("检测误差(%)")
+    plt.ylabel("分组最佳NIPT时点平均差异(周)")
+    plt.title("检测误差对分组最佳NIPT时点的影响")
+    plt.grid(True)
+
+    # 4. 误差对潜在风险的影响分析
+    plt.subplot(2, 2, 4)
+    # 计算潜在风险（基于误差导致的达标时间延迟）
+    # 假设延迟超过1周为高风险
+    high_risk_percentages = []
+    for result in error_results:
+        merged_results = pd.merge(
+            individual_results[["平均BMI", "达标时间"]],
+            result["error_individual_results"][["平均BMI", "达标时间"]],
+            on="平均BMI",
+            suffixes=["_original", "_with_error"],
+            how="inner",
+        )
+        merged_results["time_diff"] = (
+            merged_results["达标时间_with_error"] - merged_results["达标时间_original"]
+        )
+        high_risk = (
+            len(merged_results[merged_results["time_diff"] > 1])
+            / len(merged_results)
+            * 100
+        )
+        high_risk_percentages.append(high_risk)
+
+    plt.plot(error_levels, high_risk_percentages, "o-", color="purple")
+    plt.xlabel("检测误差(%)")
+    plt.ylabel("潜在高风险比例(%)")
+    plt.title("检测误差对潜在风险的影响")
+    plt.grid(True)
+
+    plt.tight_layout()
+    plt.savefig("error_analysis_visualization.png", dpi=300, bbox_inches="tight")
+    plt.show()
+
+
+# 保存误差分析结果
+def save_error_analysis_results(
+    error_results, output_file="error_analysis_results.xlsx"
+):
+    """保存误差分析结果到Excel文件"""
+    with pd.ExcelWriter(output_file) as writer:
+        # 保存汇总统计
+        summary_data = []
+        for result in error_results:
+            summary_data.append(
+                {
+                    "误差水平(%)": result["error_level"] * 100,
+                    "平均达标时间差异(周)": result["avg_time_diff"],
+                    "达标时间标准差(周)": result["std_time_diff"],
+                    "达标时间前5%分位数差异(周)": result["quantile_diff"],
+                    "分组最佳NIPT时点平均差异(周)": result["avg_group_nipt_diff"],
+                }
+            )
+
+        summary_df = pd.DataFrame(summary_data)
+        summary_df.to_excel(writer, sheet_name="误差分析汇总", index=False)
+
+        # 为每个误差水平保存详细分组统计
+        for i, result in enumerate(error_results):
+            sheet_name = f"误差_{result['error_level'] * 100:.0f}%_分组统计"
+            result["error_group_stats"].to_excel(writer, sheet_name=sheet_name)
+
+    print(f"误差分析结果已保存到 {output_file}")
+
+
 # 主函数
-def main(file_path="./data/附件.xlsx", threshold=default_threshold, n_split_points=3):
+def main(file_path="./data/附件.xlsx", threshold=default_threshold):
     # 执行分析流程
     print("=== 数据预处理阶段 ===")
     processed_data = preprocess_data(file_path)
@@ -597,8 +811,8 @@ def main(file_path="./data/附件.xlsx", threshold=default_threshold, n_split_po
     print("\n=== 计算个体达标时间 ===")
     individual_results = get_individual_reach_time(processed_data, threshold)
 
-    print("\n=== 使用numpy优化算法优化BMI分割点 ===")
-    optimized_b, best_loss = simulated_annealing(individual_results, n=n_split_points)
+    print("\n=== 使用scipy优化算法优化BMI分割点 ===")
+    optimized_b, best_loss = optimize_with_scipy(individual_results, n=3)
     print(f"优化后的BMI分割点: {[round(b, 2) for b in optimized_b]}")
     print(f"最优损失值: {best_loss:.4f}")
 
@@ -611,7 +825,13 @@ def main(file_path="./data/附件.xlsx", threshold=default_threshold, n_split_po
     print("\n优化后的分组统计信息:")
     print(
         optimized_group_stats[
-            ["分组标签", "平均BMI", "BMI范围", "平均达标时间", "达标时间5%分位数"]
+            [
+                "平均BMI",
+                "BMI范围",
+                "平均达标时间",
+                "达标时间5%分位数",
+                "BMI分组",
+            ]
         ]
     )
 
@@ -642,6 +862,12 @@ def main(file_path="./data/附件.xlsx", threshold=default_threshold, n_split_po
         original_bmi_groups,
         original_group_stats,
         "original_bmi_group_results.xlsx",
+    )
+
+    # 执行误差分析
+    print("\n=== 执行误差分析 ===")
+    error_results = error_analysis(
+        processed_data, individual_results, optimized_b, threshold
     )
 
 

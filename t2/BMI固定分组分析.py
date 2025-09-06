@@ -45,7 +45,6 @@ def individual_prediction(group):
     X = group["检测孕周"].values.reshape(-1, 1)
     y = group["Y染色体浓度"].values
 
-    times = len(X)
     # 使用多项式回归拟合该孕妇的数据
     poly = PolynomialFeatures(degree=3, include_bias=True)
     X_poly = poly.fit_transform(X)
