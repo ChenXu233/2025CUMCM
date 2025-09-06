@@ -6,6 +6,7 @@ import matplotlib.pyplot as plt
 from datetime import datetime, timedelta
 import warnings
 from scipy.optimize import minimize
+from scipy import stats
 
 warnings.filterwarnings("ignore")
 # 设置中文显示
@@ -56,10 +57,14 @@ def preprocess_data(file_path):
         days.append(day)
     data["检测孕周"] = [i / 7 for i in days]
 
-    # 5. 遵循3σ法制将GC含量异常值删除
-    mean = data["GC含量"].mean()
-    std = data["GC含量"].std()
-    data = data[(data["GC含量"] >= mean - 3 * std) & (data["GC含量"] <= mean + 3 * std)]
+    # 5. 采用箱线图法（IQR准则）将GC含量异常值删除
+    q1 = data["GC含量"].quantile(0.25)  # 计算下四分位数
+    q3 = data["GC含量"].quantile(0.75)  # 计算上四分位数
+    iqr = q3 - q1  # 计算四分位距
+    lower_bound = q1 - 1.5 * iqr  # 计算下限（Q1 - 1.5IQR）
+    upper_bound = q3 + 1.5 * iqr  # 计算上限（Q3 + 1.5IQR）
+    data = data[(data["GC含量"] >= lower_bound) & (data["GC含量"] <= upper_bound)]
+    print(f"清洗后数据形状: {data.shape}")
 
     print("清洗后数据形状: ", data.shape)
     return data
@@ -100,13 +105,13 @@ def calculate_reach_time(group, threshold, model=None, poly=None):
     test_count = len(group)
 
     # 情况1：数据量大于等于3，且有达标记录
-    if test_count >= 3 and not qualified.empty:
+    if test_count > 3 and not qualified.empty:
         # 使用多项式拟合找出最早达标时间
         X = group["检测孕周"].values.reshape(-1, 1)
         y = group["Y染色体浓度"].values
 
-        # 使用2次多项式拟合
-        poly_individual = PolynomialFeatures(degree=2)
+        # 使用4次多项式拟合
+        poly_individual = PolynomialFeatures(degree=3)
         X_poly = poly_individual.fit_transform(X)
 
         model_individual = LinearRegression()
@@ -126,7 +131,7 @@ def calculate_reach_time(group, threshold, model=None, poly=None):
         # 如果拟合曲线没有找到达标时间，回退到直接查找
         return {"达标时间": qualified["检测孕周"].min(), "方法": "直接查找"}
 
-    # 情况2：数据量少于3，且有达标记录
+    # 情况2：数据量小于等于3，且有达标记录
     elif not qualified.empty:
         return {"达标时间": qualified["检测孕周"].min(), "方法": "直接查找"}
 
@@ -658,6 +663,28 @@ def error_analysis(
 
         avg_group_nipt_diff = np.mean(group_nipt_diff) if group_nipt_diff else 0
 
+        # 计算原始数据在误差后数据的95%置信区间内的比例
+        # 计算误差后数据的平均值和标准差
+        error_mean = error_individual_results_df["达标时间"].mean()
+        error_std = error_individual_results_df["达标时间"].std()
+
+        # 使用t分布计算置信区间
+        lower_bound = (
+            error_mean
+            - stats.t.ppf(0.975, len(error_individual_results_df) - 1) * error_std
+        )
+        upper_bound = (
+            error_mean
+            + stats.t.ppf(0.975, len(error_individual_results_df) - 1) * error_std
+        )
+
+        # 统计原始数据中落在置信区间内的比例
+        within_confidence_count = individual_results[
+            (individual_results["达标时间"] >= lower_bound)
+            & (individual_results["达标时间"] <= upper_bound)
+        ].shape[0]
+        within_confidence_ratio = within_confidence_count / individual_results.shape[0]
+
         # 记录结果
         error_results.append(
             {
@@ -668,6 +695,11 @@ def error_analysis(
                 "avg_group_nipt_diff": avg_group_nipt_diff,
                 "error_individual_results": error_individual_results_df,
                 "error_group_stats": error_group_stats,
+                "within_confidence_ratio": within_confidence_ratio,
+                "error_mean": error_mean,
+                "error_std": error_std,
+                "lower_bound": lower_bound,
+                "upper_bound": upper_bound,
             }
         )
 
@@ -675,6 +707,23 @@ def error_analysis(
         print(f"达标时间标准差变化: {std_diff:.3f}周")
         print(f"达标时间前5%分位数差异: {quantile_diff:.3f}周")
         print(f"分组最佳NIPT时点平均差异: {avg_group_nipt_diff:.3f}周")
+
+    print("\n=== 误差分析完成 ===")
+
+    print("=== 总体95%置信区间分析结果 ===")
+    print("95%置信区间定义：误差后数据的平均值 ± 1.96倍标准差")
+    for i in error_results:
+        print(f"误差水平: {i['error_level'] * 100:.0f}%")
+        print(f"误差后数据的平均值: {i['error_mean']:.3f}周")
+        print(f"误差后数据的标准差: {i['error_std']:.3f}周")
+        print(f"95%置信区间: [{i['lower_bound']:.3f}, {i['upper_bound']:.3f}]周")
+        print(
+            f"原始数据在95%置信区间内的比例为: {i['within_confidence_ratio'] * 100:.2f}%"
+        )
+        if i["within_confidence_ratio"] >= 0.95:
+            print("结论：该误差水平下，原始数据符合95%置信区间要求")
+        else:
+            print("结论：该误差水平下，原始数据不符合95%置信区间要求")
 
     return error_results
 
@@ -710,6 +759,12 @@ def save_error_analysis_results(
                         "达标时间标准差(周)": result["std_time_diff"],
                         "达标时间前5%分位数差异(周)": result["quantile_diff"],
                         "分组最佳NIPT时点平均差异(周)": result["avg_group_nipt_diff"],
+                        "误差后数据平均值(周)": result["error_mean"],
+                        "误差后数据标准差(周)": result["error_std"],
+                        "95%置信区间下限(周)": result["lower_bound"],
+                        "95%置信区间上限(周)": result["upper_bound"],
+                        "原始数据在置信区间内比例(%)": result["within_confidence_ratio"]
+                        * 100,
                     }
                 )
 

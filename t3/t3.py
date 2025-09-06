@@ -67,6 +67,50 @@ def load_and_preprocess_data(file_path):
         convert_gestational_week
     )
 
+    # 5. 采用箱线图法（IQR准则）将GC含量异常值删除
+    q1 = processed_data["GC含量"].quantile(0.25)  # 计算下四分位数
+    q3 = processed_data["GC含量"].quantile(0.75)  # 计算上四分位数
+    iqr = q3 - q1  # 计算四分位距
+    lower_bound = q1 - 1.5 * iqr  # 计算下限（Q1 - 1.5IQR）
+    upper_bound = q3 + 1.5 * iqr  # 计算上限（Q3 + 1.5IQR）
+    processed_data = processed_data[
+        (processed_data["GC含量"] >= lower_bound)
+        & (processed_data["GC含量"] <= upper_bound)
+    ]
+
+    # 采用箱线图法（IQR准则）清理半边在参考基因组上比对的比例
+
+    q1 = processed_data["在参考基因组上比对的比例"].quantile(0.25)  # 计算下四分位数
+    q3 = processed_data["在参考基因组上比对的比例"].quantile(0.75)  # 计算上四分位数
+    iqr = q3 - q1  # 计算四分位距
+    lower_bound = q1 - 1.5 * iqr  # 计算下限（Q1 - 1.5IQR）
+
+    processed_data = processed_data[
+        (processed_data["在参考基因组上比对的比例"] >= lower_bound)
+    ]
+
+    # 采用箱线图法（IQR准则）重复段读数比例
+
+    q1 = processed_data["重复读段的比例"].quantile(0.25)  # 计算下四分位数
+    q3 = processed_data["重复读段的比例"].quantile(0.75)  # 计算上四分位数
+    iqr = q3 - q1  # 计算四分位距
+    upper_bound = q3 + 1.5 * iqr  # 计算上限（Q3 + 1.5IQR）
+
+    processed_data = processed_data[(processed_data["重复读段的比例"] <= upper_bound)]
+
+    # 采用箱线图法（IQR准则）清理被过滤读段数比例
+
+    q1 = processed_data["被过滤掉读段数的比例"].quantile(0.25)  # 计算下四分位数
+    q3 = processed_data["被过滤掉读段数的比例"].quantile(0.75)  # 计算上四分位数
+    iqr = q3 - q1  # 计算四分位距
+    upper_bound = q3 + 1.5 * iqr  # 计算上限（Q3 + 1.5IQR）
+
+    processed_data = processed_data[
+        (processed_data["被过滤掉读段数的比例"] <= upper_bound)
+    ]
+
+    print("箱线图清理后数据形状: ", processed_data.shape)
+
     # 6. 将IVF妊娠情况转换为数值
     processed_data["IVF妊娠数值"] = processed_data["IVF妊娠"].apply(
         lambda x: 1
@@ -114,11 +158,9 @@ def calculate_reach_time(processed_data):
         if not qualified.empty:
             # 获取最早达标时间
             earliest_reach_time = qualified["检测孕周"].min()
-            # 计算达标比例
-            reach_ratio = len(qualified) / len(group)
+
         else:
             earliest_reach_time = np.nan
-            reach_ratio = 0
 
         results.append(
             {
@@ -131,7 +173,6 @@ def calculate_reach_time(processed_data):
                 "怀孕次数": pregnancy_count,
                 "生产次数": delivery_count,
                 "最早达标时间": earliest_reach_time,
-                "达标比例": reach_ratio,
                 "检测次数": len(group),
             }
         )
@@ -155,7 +196,7 @@ def simpson_correlation_analysis(individual_results):
         "怀孕次数",
         "生产次数",
     ]
-    target_vars = ["最早达标时间", "达标比例"]
+    target_vars = ["最早达标时间"]
 
     # 存储相关性结果
     correlation_results = []
@@ -448,7 +489,6 @@ def visualize_correlation_results(
         "怀孕次数",
         "生产次数",
         "最早达标时间",
-        "达标比例",
     ]
 
     # 提取因素数据，去除缺失值

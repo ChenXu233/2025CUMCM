@@ -2,13 +2,11 @@ import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
 import seaborn as sns
-from scipy import stats
 from datetime import datetime, timedelta
 import warnings
 from sklearn.preprocessing import StandardScaler
-from sklearn.linear_model import LogisticRegression, LinearRegression
+from sklearn.linear_model import LinearRegression
 from sklearn.model_selection import train_test_split
-from sklearn.metrics import confusion_matrix, classification_report, roc_auc_score
 from scipy.stats import pearsonr, spearmanr
 
 warnings.filterwarnings("ignore")
@@ -114,11 +112,9 @@ def calculate_reach_time(processed_data):
         if not qualified.empty:
             # 获取最早达标时间
             earliest_reach_time = qualified["检测孕周"].min()
-            # 计算达标比例
-            reach_ratio = len(qualified) / len(group)
+
         else:
             earliest_reach_time = np.nan
-            reach_ratio = 0
 
         results.append(
             {
@@ -131,7 +127,6 @@ def calculate_reach_time(processed_data):
                 "怀孕次数": pregnancy_count,
                 "生产次数": delivery_count,
                 "最早达标时间": earliest_reach_time,
-                "达标比例": reach_ratio,
                 "检测次数": len(group),
             }
         )
@@ -155,7 +150,7 @@ def simpson_correlation_analysis(individual_results):
         "怀孕次数",
         "生产次数",
     ]
-    target_vars = ["最早达标时间", "达标比例"]
+    target_vars = ["最早达标时间"]
 
     # 存储相关性结果
     correlation_results = []
@@ -448,7 +443,6 @@ def visualize_correlation_results(
         "怀孕次数",
         "生产次数",
         "最早达标时间",
-        "达标比例",
     ]
 
     # 提取因素数据，去除缺失值
