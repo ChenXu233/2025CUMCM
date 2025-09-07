@@ -18,7 +18,7 @@ plt.rcParams["axes.unicode_minus"] = False
 default_threshold = 0.04
 
 
-def load_and_preprocess_data(file_path):
+def load_and_preprocess_data1(file_path):
     """加载并预处理数据"""
     print("=== 加载并预处理数据 ===")
     # 读取数据
@@ -134,7 +134,7 @@ def load_and_preprocess_data(file_path):
     return processed_data
 
 
-def calculate_reach_time(processed_data):
+def calculate_reach_time1(processed_data):
     """计算每个孕妇的最早达标时间"""
     # 按孕妇代码分组
     grouped = processed_data.groupby("孕妇代码")
@@ -180,7 +180,7 @@ def calculate_reach_time(processed_data):
     return individual_results
 
 
-def simpson_correlation_analysis(individual_results):
+def simpson_correlation_analysis1(individual_results):
     """执行辛普森相关性分析"""
     print("=== 执行辛普森相关性分析 ===")
 
@@ -232,7 +232,7 @@ def simpson_correlation_analysis(individual_results):
     return factor_correlations
 
 
-def perform_stratified_analysis(
+def perform_stratified_analysis1(
     individual_results, stratification_factor, strata_count=3
 ):
     """执行分层分析，检测辛普森悖论"""
@@ -299,7 +299,7 @@ def perform_stratified_analysis(
     return simpson_results
 
 
-def multivariate_regression_analysis(individual_results):
+def multivariate_regression_analysis1(individual_results):
     """执行多元回归分析，综合考虑所有因素"""
     print("=== 执行多元回归分析 ===")
 
@@ -381,7 +381,7 @@ def multivariate_regression_analysis(individual_results):
     return regression_results
 
 
-def analyze_detection_error_impact(
+def analyze_detection_error_impact1(
     processed_data, error_levels=[0.01, 0.02, 0.03, 0.04, 0.05]
 ):
     """分析检测误差对结果的影响"""
@@ -465,7 +465,7 @@ def analyze_detection_error_impact(
     return error_impact_results_df
 
 
-def visualize_correlation_results(
+def visualize_correlation_results1(
     factor_correlations, individual_results, regression_results=None
 ):
     """可视化相关性分析结果"""
@@ -545,7 +545,7 @@ def visualize_correlation_results(
     plt.show()
 
 
-def visualize_simpson_results(simpson_results):
+def visualize_simpson_results1(simpson_results):
     """可视化辛普森分析结果"""
     # 创建画布
     plt.figure(figsize=(12, 6))
@@ -577,7 +577,7 @@ def visualize_simpson_results(simpson_results):
     plt.show()
 
 
-def visualize_error_impact(error_impact_results_df):
+def visualize_error_impact1(error_impact_results_df):
     """可视化检测误差影响分析结果"""
     # 创建画布
     plt.figure(figsize=(12, 6))
@@ -623,7 +623,7 @@ def visualize_error_impact(error_impact_results_df):
     plt.show()
 
 
-def save_results(
+def save_results1(
     processed_data,
     individual_results,
     factor_correlations,
@@ -669,41 +669,41 @@ def save_results(
 def main(file_path="./data/附件.xlsx"):
     """主函数"""
     # 1. 加载和预处理数据
-    processed_data = load_and_preprocess_data(file_path)
+    processed_data = load_and_preprocess_data1(file_path)
 
     # 2. 计算每个孕妇的最早达标时间
-    individual_results = calculate_reach_time(processed_data)
+    individual_results = calculate_reach_time1(processed_data)
 
     # 3. 执行辛普森相关性分析
-    correlation_results = simpson_correlation_analysis(individual_results)
+    correlation_results = simpson_correlation_analysis1(individual_results)
     print("\n相关性分析结果:")
     print(correlation_results)
 
     # 4. 执行分层分析（检测辛普森悖论）
     # 按年龄分层
-    age_stratified_results = perform_stratified_analysis(
+    age_stratified_results = perform_stratified_analysis1(
         individual_results, "年龄", strata_count=4
     )
     print("\n按年龄分层的辛普森分析结果:")
     print(age_stratified_results)
 
     # 5. 执行多元回归分析
-    regression_results = multivariate_regression_analysis(individual_results)
+    regression_results = multivariate_regression_analysis1(individual_results)
 
     # 6. 分析检测误差对结果的影响
-    error_impact_results = analyze_detection_error_impact(processed_data)
+    error_impact_results = analyze_detection_error_impact1(processed_data)
     print("\n检测误差影响分析结果:")
     print(error_impact_results)
 
     # 7. 可视化结果
-    visualize_correlation_results(
+    visualize_correlation_results1(
         correlation_results, individual_results, regression_results
     )
-    visualize_simpson_results(age_stratified_results)
-    visualize_error_impact(error_impact_results)
+    visualize_simpson_results1(age_stratified_results)
+    visualize_error_impact1(error_impact_results)
 
     # 8. 保存结果
-    save_results(
+    save_results1(
         processed_data,
         individual_results,
         correlation_results,
