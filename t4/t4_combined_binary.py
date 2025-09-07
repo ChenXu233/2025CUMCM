@@ -3,7 +3,7 @@ import numpy as np
 from datetime import datetime, timedelta
 import matplotlib.pyplot as plt
 import seaborn as sns
-from sklearn.model_selection import train_test_split, GridSearchCV
+from sklearn.model_selection import train_test_split, GridSearchCV, StratifiedKFold
 from sklearn.preprocessing import StandardScaler
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
@@ -19,6 +19,9 @@ from sklearn.metrics import (
     f1_score,
 )
 from sklearn.pipeline import Pipeline
+from imblearn.over_sampling import SMOTE
+from imblearn.under_sampling import RandomUnderSampler
+from imblearn.combine import SMOTEENN, SMOTETomek
 import xgboost as xgb
 import warnings
 import joblib
@@ -38,6 +41,14 @@ class FetalAnomalyDetectorBinary:
         self.scaler = None
         self.selected_features = []
         self.chromosomes = ["13", "18", "21"]
+        # 采样策略选项
+        self.sampling_strategies = {
+            "none": None,
+            "smote": SMOTE(random_state=RANDOM_STATE),
+            "undersample": RandomUnderSampler(random_state=RANDOM_STATE),
+            "smoteenn": SMOTEENN(random_state=RANDOM_STATE),
+            "smotetomek": SMOTETomek(random_state=RANDOM_STATE),
+        }
 
     def load_data(self, file_path):
         """加载数据"""
@@ -187,7 +198,6 @@ class FetalAnomalyDetectorBinary:
             "年龄",
             "检测孕周",
             "性别",
-            "胎儿是否健康",
         ]
 
         # 确保所有特征列都存在
@@ -203,31 +213,117 @@ class FetalAnomalyDetectorBinary:
         self.selected_features = available_features
         return processed_data
 
-    def feature_engineering(self, df):
-        """特征工程"""
-        # 添加一些衍生特征
-        # if "原始读段数" in df.columns and "唯一比对的读段数" in df.columns:
-        #     df["唯一比对率"] = df["唯一比对的读段数"] / df["原始读段数"]
-        #     self.selected_features.append("唯一比对率")
+    def perform_sampling(self, X, y, sampling_strategy="none"):
+        """执行数据采样优化"""
+        if (
+            sampling_strategy == "none"
+            or sampling_strategy not in self.sampling_strategies
+        ):
+            print("不进行采样优化")
+            return X, y
 
-        # # BMI分类特征
-        # if "孕妇BMI" in df.columns:
-        #     df["BMI分类"] = pd.cut(
-        #         df["孕妇BMI"], bins=[0, 18.5, 24, 28, float("inf")], labels=[0, 1, 2, 3]
-        #     )  # 偏瘦、正常、超重、肥胖
-        #     self.selected_features.append("BMI分类")
+        sampler = self.sampling_strategies[sampling_strategy]
+        print(f"应用采样策略: {sampling_strategy}")
+
+        # 记录采样前的类别分布
+        original_counts = pd.Series(y).value_counts()
+        print(f"采样前类别分布: {original_counts.to_dict()}")
+
+        # 执行采样
+        X_resampled, y_resampled = sampler.fit_resample(X, y)
+
+        # 记录采样后的类别分布
+        resampled_counts = pd.Series(y_resampled).value_counts()
+        print(f"采样后类别分布: {resampled_counts.to_dict()}")
+
+        return X_resampled, y_resampled
+
+    def noise_data(self, df: pd.DataFrame):
+        """添加噪声数据"""
+
+        # 在原数据的基础上，添加一些随机噪声数据，再合并回原数据
+
+        noise_data = df.sample(
+            frac=1, random_state=RANDOM_STATE
+        )  # 随机抽取100%的数据作为噪声数据
+
+        np.random.seed(RANDOM_STATE)
+
+        range_ = 0.05
+
+        # 为噪声数据添加随机噪声
+        noise_data["孕妇BMI"] = noise_data["孕妇BMI"].apply(
+            lambda x: x + x * np.random.normal(-range_, range_)
+        )
+        noise_data["原始读段数"] = noise_data["原始读段数"].apply(
+            lambda x: x + x * np.random.normal(-range_, range_)
+        )
+        noise_data["在参考基因组上比对的比例"] = noise_data[
+            "在参考基因组上比对的比例"
+        ].apply(lambda x: x + x * np.random.normal(-range_, range_))
+        noise_data["重复读段的比例"] = noise_data["重复读段的比例"].apply(
+            lambda x: x + x * np.random.normal(-range_, range_)
+        )
+        noise_data["唯一比对的读段数"] = noise_data["唯一比对的读段数"].apply(
+            lambda x: x + x * np.random.normal(-range_, range_)
+        )
+        noise_data["GC含量"] = noise_data["GC含量"].apply(
+            lambda x: x + x * np.random.normal(-range_, range_)
+        )
+        noise_data["13号染色体的Z值"] = noise_data["13号染色体的Z值"].apply(
+            lambda x: x + x * np.random.normal(-range_, range_)
+        )
+        noise_data["18号染色体的Z值"] = noise_data["18号染色体的Z值"].apply(
+            lambda x: x + x * np.random.normal(-range_, range_)
+        )
+        noise_data["21号染色体的Z值"] = noise_data["21号染色体的Z值"].apply(
+            lambda x: x + x * np.random.normal(-range_, range_)
+        )
+        noise_data["X染色体的Z值"] = noise_data["X染色体的Z值"].apply(
+            lambda x: x + x * np.random.normal(-range_, range_)
+        )
+        noise_data["X染色体浓度"] = noise_data["X染色体浓度"].apply(
+            lambda x: x + x * np.random.normal(-range_, range_)
+        )
+        noise_data["13号染色体的GC含量"] = noise_data["13号染色体的GC含量"].apply(
+            lambda x: x + x * np.random.normal(-range_, range_)
+        )
+        noise_data["18号染色体的GC含量"] = noise_data["18号染色体的GC含量"].apply(
+            lambda x: x + x * np.random.normal(-range_, range_)
+        )
+        noise_data["21号染色体的GC含量"] = noise_data["21号染色体的GC含量"].apply(
+            lambda x: x + x * np.random.normal(-range_, range_)
+        )
+        noise_data["被过滤掉读段数的比例"] = noise_data["被过滤掉读段数的比例"].apply(
+            lambda x: x + x * np.random.normal(-range_, range_)
+        )
+        noise_data["检测孕周"] = noise_data["检测孕周"].apply(
+            lambda x: x + x * np.random.normal(-range_, range_)
+        )
+
+        # 合并原数据和噪声数据
+        df = pd.concat([df, noise_data], axis=0)
 
         return df
 
-    def train_model(self, df):
-        """训练整体二分类模型"""
+    def train_model(self, df, sampling_strategy="none", test_size=0.3):
+        """训练整体二分类模型，支持数据采样优化"""
+
+        # 添加噪声数据
+        df = self.noise_data(df)
+
         # 准备特征和目标变量
         X = df[self.selected_features]
         y = df["染色体是否异常"]
 
         # 划分训练集和测试集
         X_train, X_test, y_train, y_test = train_test_split(
-            X, y, test_size=0.3, stratify=y, random_state=RANDOM_STATE
+            X, y, test_size=test_size, stratify=y, random_state=RANDOM_STATE
+        )
+
+        # 对训练集进行采样优化
+        X_train_resampled, y_train_resampled = self.perform_sampling(
+            X_train, y_train, sampling_strategy
         )
 
         # 定义模型和参数网格
@@ -299,16 +395,19 @@ class FetalAnomalyDetectorBinary:
         best_params = None
         model_results = {}
 
+        # 使用分层交叉验证
+        cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=RANDOM_STATE)
+
         for model_name in models:
             grid_search = GridSearchCV(
                 models[model_name],
                 param_grids[model_name],
-                cv=5,
+                cv=cv,
                 scoring=["accuracy", "precision", "recall", "f1"],  # 使用多种评估指标
-                refit="recall",  # 使用recall指标来选择最佳模型，因为在医疗检测中召回率很重要
-                n_jobs=-1,
+                refit="f1",  # 使用recall指标来选择最佳模型，因为在医疗检测中召回率很重要
+                n_jobs=10,
             )
-            grid_search.fit(X_train, y_train)
+            grid_search.fit(X_train_resampled, y_train_resampled)
 
             # 保存模型和结果
             model_results[model_name] = {
@@ -517,7 +616,7 @@ class FetalAnomalyDetectorBinary:
                 rotation=90,
             )
             plt.xlim([-1, len(indices)])
-            plt.title("模型特征重要性 (前10个)")
+            plt.title("模型特征重要性")
 
             # 添加数值标签
             for i, v in enumerate(importances[indices]):
@@ -542,6 +641,105 @@ class FetalAnomalyDetectorBinary:
 
         joblib.dump(all_data, file_path)
         print(f"\n模型已保存至 {file_path}")
+
+    def compare_sampling_strategies(self, df):
+        """比较不同采样策略的效果"""
+        print("\n=== 比较不同采样策略的效果 ===")
+
+        # 采样策略比较结果存储
+        results = {}
+
+        # 准备原始数据分布信息
+        y_original = df["染色体是否异常"]
+        original_distribution = pd.Series(y_original).value_counts()
+        print(f"原始数据分布: {original_distribution.to_dict()}")
+        print(f"异常样本比例: {original_distribution[1] / len(y_original):.4f}")
+
+        # 比较不同的采样策略
+        for strategy in ["none", "smote", "undersample", "smoteenn", "smotetomek"]:
+            print(f"\n测试采样策略: {strategy}")
+
+            try:
+                # 使用当前采样策略训练模型
+                X_test, y_test, model, y_pred, y_pred_proba, metrics, _ = (
+                    self.train_model(df.copy(), sampling_strategy=strategy)
+                )
+
+                # 记录结果
+                results[strategy] = {
+                    "metrics": metrics,
+                    "y_pred": y_pred,
+                    "y_test": y_test,
+                }
+
+                # 打印性能指标
+                print(f"  准确率: {metrics['accuracy']:.4f}")
+                print(f"  精确率: {metrics['precision']:.4f}")
+                print(f"  召回率: {metrics['recall']:.4f}")
+                print(f"  F1分数: {metrics['f1']:.4f}")
+
+            except Exception as e:
+                print(f"  应用{strategy}采样策略时出错: {e}")
+                results[strategy] = {"error": str(e)}
+
+        # 绘制不同采样策略的性能对比图
+        self.plot_sampling_strategy_comparison(results)
+
+        return results
+
+    def plot_sampling_strategy_comparison(self, results):
+        """绘制不同采样策略的性能对比图"""
+        # 准备数据
+        plot_data = []
+        metrics = ["accuracy", "precision", "recall", "f1"]
+        metric_names = {
+            "accuracy": "准确率",
+            "precision": "精确率",
+            "recall": "召回率",
+            "f1": "F1分数",
+        }
+
+        for strategy, result in results.items():
+            if "error" not in result:
+                for metric in metrics:
+                    plot_data.append(
+                        {
+                            "采样策略": strategy,
+                            "指标": metric_names[metric],
+                            "值": result["metrics"][metric],
+                        }
+                    )
+
+        if not plot_data:
+            print("没有可用的采样策略性能数据进行绘图")
+            return
+
+        df_plot = pd.DataFrame(plot_data)
+
+        # 创建图表
+        plt.figure(figsize=(12, 8))
+        sns.barplot(x="采样策略", y="值", hue="指标", data=df_plot, palette="muted")
+
+        # 设置图表属性
+        plt.title("不同采样策略的性能指标对比")
+        plt.ylim(0, 1.1)  # 设置y轴范围
+        plt.grid(True, axis="y", linestyle="--", alpha=0.7)
+
+        # 在每个柱状图上添加数值标签
+        for p in plt.gca().patches:
+            height = p.get_bbox().height  # type: ignore
+            plt.gca().text(
+                p.get_x() + p.get_width() / 2.0,  # type: ignore
+                height + 0.02,
+                f"{height:.3f}",
+                ha="center",
+                fontsize=9,
+            )
+
+        plt.tight_layout()
+        plt.savefig("sampling_strategy_comparison.png")
+        plt.close()
+        print("\n采样策略性能对比图已保存为 'sampling_strategy_comparison.png'")
 
     def get_prediction_logic(self):
         """获取预测逻辑"""
@@ -576,9 +774,10 @@ class FetalAnomalyDetectorBinary:
                     self.model,
                     X_sample,
                     np.zeros(100),  # 伪标签
-                    n_repeats=5,
+                    n_repeats=50,
                     random_state=RANDOM_STATE,
-                    scoring="accuracy",
+                    scoring=["accuracy", "precision", "recall", "f1"],
+                    n_jobs=-1,
                 )
                 importances = result["importances_mean"]
             except Exception as e:
@@ -656,14 +855,20 @@ if __name__ == "__main__":
         print("\n开始数据预处理...")
         processed_data = detector.preprocess_data(data)
 
-        # 特征工程
-        print("\n开始特征工程...")
-        engineered_data = detector.feature_engineering(processed_data)
+        print("\n开始比较不同的采样策略...")
+        sampling_results = detector.compare_sampling_strategies(processed_data)
 
-        # 训练整体二分类模型
-        print("\n开始训练整体二分类模型...")
+        # 根据比较结果选择最佳策略重新训练模型
+        best_strategy = max(
+            [s for s in sampling_results if "error" not in sampling_results[s]],
+            key=lambda s: sampling_results[s]["metrics"]["f1"],
+            default="smote",
+        )
+
+        print(f"\n根据F1分数，最佳采样策略是: {best_strategy}")
+        print("\n使用最佳采样策略重新训练最终模型...")
         X_test, y_test, best_model, y_pred, y_pred_proba, metrics, model_results = (
-            detector.train_model(engineered_data)
+            detector.train_model(processed_data, sampling_strategy=best_strategy)
         )
 
         # 绘制混淆矩阵

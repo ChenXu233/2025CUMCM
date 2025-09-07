@@ -593,10 +593,10 @@ def visualize_correlation_results1(
     print("=== 可视化相关性分析结果 ===")
 
     # 创建画布
-    plt.figure(figsize=(18, 16))
+    plt.figure(figsize=(14, 7))
 
     # 1. 所有因素之间的相关性矩阵热图 (n*n方格形式)
-    plt.subplot(2, 2, 1)
+    plt.subplot(1, 2, 1)
 
     # 选择要分析的所有因素
     factors = [
@@ -633,29 +633,9 @@ def visualize_correlation_results1(
     plt.title("所有因素之间的皮尔逊相关系数矩阵")
     plt.xticks(rotation=45, ha="right")  # 旋转x轴标签以避免重叠
 
-    # 2. BMI与达标时间的散点图
-    plt.subplot(2, 2, 2)
-    valid_data = individual_results.dropna(subset=["BMI", "最早达标时间"])
-    sns.scatterplot(x="BMI", y="最早达标时间", data=valid_data)
-    sns.regplot(x="BMI", y="最早达标时间", data=valid_data, scatter=False, color="red")
-    plt.title("BMI与最早达标时间的关系")
-    plt.xlabel("BMI")
-    plt.ylabel("最早达标时间（周）")
-
-    # 3. 年龄与达标时间的散点图
-    plt.subplot(2, 2, 3)
-    valid_data = individual_results.dropna(subset=["年龄", "最早达标时间"])
-    sns.scatterplot(x="年龄", y="最早达标时间", data=valid_data)
-    sns.regplot(
-        x="年龄", y="最早达标时间", data=valid_data, scatter=False, color="blue"
-    )
-    plt.title("年龄与最早达标时间的关系")
-    plt.xlabel("年龄")
-    plt.ylabel("最早达标时间（周）")
-
-    # 4. 特征重要性条形图
+    # 2. 特征重要性条形图
     if regression_results is not None:
-        plt.subplot(2, 2, 4)
+        plt.subplot(1, 2, 2)
         importance = regression_results["feature_importance"]
         sns.barplot(x="系数", y="特征", data=importance, palette="viridis")
         plt.title("多元回归模型中的特征重要性")
