@@ -1,0 +1,57 @@
+\usepackage{listings}
+\usepackage{xcolor}
+
+% 全局样式配置（放在文档开头）
+\lstset{
+    language=Python,                % 默认语言为Python
+    basicstyle=\ttfamily\small,     % 代码字体：等宽字体+小号
+    keywordstyle=\color{blue}\bfseries,  % 关键字：蓝色+粗体
+    commentstyle=\color{gray}\itshape,   % 注释：灰色+斜体
+    stringstyle=\color{red},        % 字符串：红色
+    numbers=left,                   % 行号在左侧显示
+    numberstyle=\tiny\color{gray},  % 行号样式：小号灰色
+    stepnumber=1,                   % 每1行显示行号
+    numbersep=5pt,                  % 行号与代码的距离
+    frame=single,                   % 代码框：单边框
+    framexleftmargin=10pt,          % 边框左缩进
+    backgroundcolor=\color{gray!5}, % 背景色：浅灰色
+    showspaces=false,               % 不显示空格
+    showstringspaces=false,         % 不显示字符串中的空格
+    showtabs=false,                 % 不显示制表符
+    tabsize=4,                      % 制表符宽度=4个空格
+    captionpos=b,                   % 标题在代码下方
+    breaklines=true,                % 自动换行（避免超出页面）
+    breakatwhitespace=true          % 只在空格处换行
+}
+
+\begin{document}
+
+% 直接使用配置好的样式插入代码
+\begin{lstlisting}[caption={Python进阶示例：Pandas数据处理}, label={lst:pandas}]
+import pandas as pd
+import numpy as np
+
+# 读取数据
+df = pd.read_excel("data.xlsx", sheet_name="Sheet1")
+
+# 数据清洗
+df = df.drop_duplicates()  # 去重
+df = df.dropna(subset=["BMI"])  # 删除BMI为空的行
+df["年龄"] = df["年龄"].clip(lower=0, upper=120)  # 限制年龄范围
+
+# 计算BMI分组
+def bmi_group(bmi):
+    if bmi < 18.5:
+        return "偏瘦"
+    elif 18.5 <= bmi < 24:
+        return "正常"
+    else:
+        return "超重"
+
+df["BMI分组"] = df["BMI"].apply(bmi_group)
+
+# 输出统计结果
+print(df["BMI分组"].value_counts())
+\end{lstlisting}
+
+\end{document}

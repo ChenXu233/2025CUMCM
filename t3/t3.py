@@ -11,6 +11,8 @@ import seaborn as sns
 from sklearn.preprocessing import StandardScaler
 from sklearn.model_selection import train_test_split
 from scipy.stats import pearsonr, spearmanr
+from sklearn.pipeline import Pipeline
+import sympy as sp
 
 warnings.filterwarnings("ignore")
 # 设置中文显示
@@ -299,6 +301,209 @@ def calculate_reach_time1(processed_data):
     individual_results = pd.DataFrame(results)
     print(f"计算出个体结果的孕妇数量: {len(individual_results)}")
     return individual_results
+
+
+def compare_bmi_height_weight_models(processed_data, degree=3):
+    """
+    比较BMI模型和身高体重模型对Y染色体浓度的预测能力是否一致
+    使用多项式回归模型（包含高次项）
+
+    参数:
+    processed_data: 预处理后的数据
+    degree: 多项式的次数，默认为2（平方项）
+
+    返回:
+    包含两个模型性能比较的结果字典
+    """
+    print(f"=== 比较BMI模型和身高体重模型 (多项式次数: {degree}) ===")
+
+    # 准备数据
+    # 过滤掉Y染色体浓度不在有效范围内的记录
+    valid_data = processed_data[
+        (processed_data["Y染色体浓度"] > 0) & (processed_data["Y染色体浓度"] < 1)
+    ].copy()
+
+    # 检查是否有足够的数据
+    if len(valid_data) < 10:
+        print("警告: 有效数据量不足，无法进行模型比较")
+        return None
+
+    # 选择特征和目标变量
+    # 检查列名并选择正确的列
+    if "孕妇BMI" in valid_data.columns:
+        # 模型1: 使用BMI作为特征
+        X1 = valid_data[["孕妇BMI"]]
+    else:
+        print("错误: 数据中找不到'孕妇BMI'列")
+        return None
+
+    # 检查身高和体重列是否存在
+    if "身高" not in valid_data.columns or "体重" not in valid_data.columns:
+        print("错误: 数据中找不到'身高'或'体重'列")
+        return None
+
+    # 模型2: 使用身高和体重作为特征
+    X2 = valid_data[["身高", "体重"]]
+
+    # 目标变量
+    y = valid_data["Y染色体浓度"]
+
+    # 分割训练集和验证集
+    # 使用相同的随机状态确保两个模型在相同的数据分割上进行比较
+    X1_train, X1_test, y_train, y_test = train_test_split(
+        X1, y, test_size=0.3, random_state=42
+    )
+
+    # 为第二个模型获取相同的数据分割
+    # 使用相同的索引来确保分割一致
+    X2_train = X2.loc[X1_train.index]
+    X2_test = X2.loc[X1_test.index]
+
+    # 创建多项式回归模型1: BMI多项式模型
+    # 使用Pipeline组合多项式特征转换和线性回归
+    model1 = Pipeline(
+        [
+            ("poly", PolynomialFeatures(degree=degree, include_bias=False)),
+            ("linear", LinearRegression()),
+        ]
+    )
+    model1.fit(X1_train, y_train)
+
+    # 创建多项式回归模型2: 身高体重多项式模型
+    model2 = Pipeline(
+        [
+            ("poly", PolynomialFeatures(degree=degree, include_bias=False)),
+            ("linear", LinearRegression()),
+        ]
+    )
+    model2.fit(X2_train, y_train)
+
+    # 在验证集上评估模型
+    model1_train_score = model1.score(X1_train, y_train)
+    model1_test_score = model1.score(X1_test, y_test)
+
+    model2_train_score = model2.score(X2_train, y_train)
+    model2_test_score = model2.score(X2_test, y_test)
+
+    # 计算预测结果
+    y_pred1 = model1.predict(X1_test)
+    y_pred2 = model2.predict(X2_test)
+
+    # 计算两个模型预测结果的相关性
+    pred_correlation, pred_p_value = pearsonr(y_pred1, y_pred2)
+
+    # 计算均方误差
+    mse1 = np.mean((y_test - y_pred1) ** 2)
+    mse2 = np.mean((y_test - y_pred2) ** 2)
+
+    # 计算平均绝对误差
+    mae1 = np.mean(np.abs(y_test - y_pred1))
+    mae2 = np.mean(np.abs(y_test - y_pred2))
+
+    # 输出结果
+    print(
+        f"模型1 (BMI) - 训练R²: {model1_train_score:.4f}, 测试R²: {model1_test_score:.4f}"
+    )
+    print(
+        f"模型2 (身高体重) - 训练R²: {model2_train_score:.4f}, 测试R²: {model2_test_score:.4f}"
+    )
+    print(
+        f"两个模型预测结果的相关性: {pred_correlation:.4f} (p-value: {pred_p_value:.4f})"
+    )
+    print(f"模型1 MSE: {mse1:.6f}, 模型2 MSE: {mse2:.6f}")
+    print(f"模型1 MAE: {mae1:.6f}, 模型2 MAE: {mae2:.6f}")
+
+    # 判断两个模型是否一致
+    # 可以通过比较R²差异、预测结果相关性等指标
+    # 这里我们设定一些简单的阈值来判断
+    r2_diff = abs(model1_test_score - model2_test_score)
+    # 如果R²差异小于0.05，则认为两个模型一致
+    is_consistent = r2_diff < 0.05
+
+    print(f"两个模型是否一致: {'是' if is_consistent else '否'}")
+
+    # 返回结果
+    results = {
+        "model1": {
+            "name": "BMI模型",
+            "train_score": model1_train_score,
+            "test_score": model1_test_score,
+            "mse": mse1,
+            "mae": mae1,
+            "model": model1,
+        },
+        "model2": {
+            "name": "身高体重模型",
+            "train_score": model2_train_score,
+            "test_score": model2_test_score,
+            "mse": mse2,
+            "mae": mae2,
+            "model": model2,
+        },
+        "prediction_correlation": pred_correlation,
+        "prediction_p_value": pred_p_value,
+        "r2_difference": r2_diff,
+        "is_consistent": is_consistent,
+        "y_test": y_test,
+        "y_pred1": y_pred1,
+        "y_pred2": y_pred2,
+        "X1": X1,  # BMI特征
+        "X2": X2,  # 身高体重特征
+        "y": y,  # 目标变量
+        "degree": degree,  # 多项式次数
+    }
+
+    return results
+
+
+def extract_polynomial_equation(model, feature_names, degree):
+    """
+    提取多项式回归模型的数学表达式
+
+    参数:
+    model: 训练好的多项式回归模型Pipeline
+    feature_names: 特征名称列表
+    degree: 多项式次数
+
+    返回:
+    数学表达式字符串
+    """
+    # 获取PolynomialFeatures和LinearRegression步骤
+    poly = model.named_steps["poly"]
+    linear = model.named_steps["linear"]
+
+    # 获取多项式特征的名称
+    poly_feature_names = poly.get_feature_names_out(feature_names)
+
+    # 获取回归系数
+    coef = linear.coef_
+    intercept = linear.intercept_
+
+    # 创建符号变量
+    symbols = {name: sp.Symbol(name) for name in feature_names}
+
+    # 构建多项式表达式
+    equation = sp.sympify(intercept)
+
+    for i, (feature_name, coefficient) in enumerate(zip(poly_feature_names, coef)):
+        # 处理特征名中的^和空格
+        term = 1
+        parts = feature_name.split()
+        for part in parts:
+            for name, sym in symbols.items():
+                if name in part:
+                    if "^" in part:
+                        var, power = part.split("^")
+                        term *= sym ** int(power)  # type: ignore
+                    else:
+                        term *= sym  # type: ignore
+                    break
+        equation += coefficient * term
+
+    # 简化表达式并转换为字符串
+    simplified_equation = sp.simplify(equation)
+
+    return f"Y染色体浓度 = {simplified_equation}"
 
 
 def simpson_correlation_analysis1(individual_results):
@@ -1254,7 +1459,10 @@ def optimize_with_scipy(
 
 # 误差分析函数
 def error_analysis(
-    processed_data, individual_results, optimized_b, threshold=default_threshold
+    processed_data,
+    individual_results,
+    optimized_b,
+    threshold=default_threshold,
 ):
     """分析检测误差对结果的影响"""
     print("\n=== 开始误差分析 ===")
@@ -1648,14 +1856,39 @@ def save_error_analysis_results(
 
 
 # 主函数
-def main(file_path="./data/附件.xlsx", threshold=default_threshold):
+def main(
+    file_path="./data/附件.xlsx",
+    threshold=default_threshold,
+):
     # 执行分析流程
     print("=== 数据预处理阶段 ===")
+    # 1. 数据处理
     processed_data = load_and_preprocess_data(file_path)
 
     print("\n=== 分析相关性 ===")
 
     individual_results = calculate_reach_time1(processed_data)
+
+    # 2 .对比身高体重对Y染色体浓度影响模型和BMI模型的差异，并提取数学表达式
+
+    model_comparison_results = compare_bmi_height_weight_models(processed_data)
+    if model_comparison_results:
+        print("\n=== 多项式模型数学表达式 ===")
+
+        # 提取BMI模型的数学表达式
+        model1 = model_comparison_results["model1"]["model"]
+        degree = model_comparison_results["degree"]
+        bmi_equation = extract_polynomial_equation(model1, ["孕妇BMI"], degree)
+        print(f"\nBMI模型 ({degree}次多项式):")
+        print(bmi_equation)
+
+        # 提取身高体重模型的数学表达式
+        model2 = model_comparison_results["model2"]["model"]
+        height_weight_equation = extract_polynomial_equation(
+            model2, ["身高", "体重"], degree
+        )
+        print(f"\n身高体重模型 ({degree}次多项式):")
+        print(height_weight_equation)
 
     # 3. 执行辛普森相关性分析
     correlation_results = simpson_correlation_analysis1(individual_results)
@@ -1669,6 +1902,8 @@ def main(file_path="./data/附件.xlsx", threshold=default_threshold):
     )
     print("\n按年龄分层的辛普森分析结果:")
     print(age_stratified_results)
+
+    print("\n=== 分析完成 ===")
 
     # 5. 执行多元回归分析
     regression_results = multivariate_regression_analysis1(individual_results)

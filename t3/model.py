@@ -1,21 +1,14 @@
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
-import seaborn as sns
-from scipy import stats
 from datetime import datetime, timedelta
 import warnings
-from sklearn.preprocessing import StandardScaler, PolynomialFeatures
-from sklearn.linear_model import LogisticRegression, LinearRegression
+from sklearn.preprocessing import PolynomialFeatures
+from sklearn.linear_model import LinearRegression
 from sklearn.model_selection import train_test_split
-from sklearn.metrics import (
-    confusion_matrix,
-    classification_report,
-    roc_auc_score,
-    r2_score,
-)
 from sklearn.pipeline import Pipeline
-from scipy.stats import pearsonr, spearmanr
+from scipy.stats import pearsonr
+import sympy as sp
 
 warnings.filterwarnings("ignore")
 # 设置中文显示
@@ -288,188 +281,63 @@ def compare_bmi_height_weight_models(processed_data, degree=3):
         "y_test": y_test,
         "y_pred1": y_pred1,
         "y_pred2": y_pred2,
-        # 添加原始数据以便可视化拟合曲线
         "X1": X1,  # BMI特征
         "X2": X2,  # 身高体重特征
         "y": y,  # 目标变量
         "degree": degree,  # 多项式次数
     }
 
-    # 可视化比较结果
-    visualize_model_comparison(results)
-
     return results
 
 
-def visualize_model_comparison(results):
+def extract_polynomial_equation(model, feature_names, degree):
     """
-    可视化BMI模型和身高体重模型的比较结果
+    提取多项式回归模型的数学表达式
 
     参数:
-    results: compare_bmi_height_weight_models函数的返回结果
+    model: 训练好的多项式回归模型Pipeline
+    feature_names: 特征名称列表
+    degree: 多项式次数
+
+    返回:
+    数学表达式字符串
     """
-    print("=== 可视化模型比较结果 ===")
+    # 获取PolynomialFeatures和LinearRegression步骤
+    poly = model.named_steps["poly"]
+    linear = model.named_steps["linear"]
 
-    # 创建画布 - 调整为3行2列布局，增加拟合曲线图表
-    plt.figure(figsize=(15, 15))
+    # 获取多项式特征的名称
+    poly_feature_names = poly.get_feature_names_out(feature_names)
 
-    # 1. 比较两个模型的R²得分
-    plt.subplot(2, 2, 1)
-    scores = [
-        results["model1"]["train_score"],
-        results["model1"]["test_score"],
-        results["model2"]["train_score"],
-        results["model2"]["test_score"],
-    ]
-    labels = [
-        f"{results['model1']['name']} - 训练",
-        f"{results['model1']['name']} - 测试",
-        f"{results['model2']['name']} - 训练",
-        f"{results['model2']['name']} - 测试",
-    ]
-    colors = ["blue", "lightblue", "green", "lightgreen"]
+    # 获取回归系数
+    coef = linear.coef_
+    intercept = linear.intercept_
 
-    plt.bar(labels, scores, color=colors)
-    plt.title("模型R²得分比较")
-    plt.ylabel("R²得分")
-    plt.xticks(rotation=45, ha="right")
-    plt.ylim(0, max(scores) * 1.1)
+    # 创建符号变量
+    symbols = {name: sp.Symbol(name) for name in feature_names}
 
-    # 2. 比较两个模型的MSE和MAE
-    plt.subplot(2, 2, 2)
+    # 构建多项式表达式
+    equation = sp.sympify(intercept)
 
-    metrics = ["MSE", "MAE"]
-    model1_metrics = [results["model1"]["mse"], results["model1"]["mae"]]
-    model2_metrics = [results["model2"]["mse"], results["model2"]["mae"]]
+    for i, (feature_name, coefficient) in enumerate(zip(poly_feature_names, coef)):
+        # 处理特征名中的^和空格
+        term = 1
+        parts = feature_name.split()
+        for part in parts:
+            for name, sym in symbols.items():
+                if name in part:
+                    if "^" in part:
+                        var, power = part.split("^")
+                        term *= sym ** int(power)  # type: ignore
+                    else:
+                        term *= sym  # type: ignore
+                    break
+        equation += coefficient * term
 
-    x = np.arange(len(metrics))
-    width = 0.35
+    # 简化表达式并转换为字符串
+    simplified_equation = sp.simplify(equation)
 
-    plt.bar(x - width / 2, model1_metrics, width, label=results["model1"]["name"])
-    plt.bar(x + width / 2, model2_metrics, width, label=results["model2"]["name"])
-
-    plt.title("模型误差指标比较")
-    plt.ylabel("误差值")
-    plt.xticks(x, metrics)
-    plt.legend()
-
-    # 3. 两个模型预测结果的散点图
-    plt.subplot(2, 2, 3)
-    plt.scatter(results["y_pred1"], results["y_pred2"], alpha=0.5)
-
-    # 添加对角线，表示预测完全一致
-    min_val = min(min(results["y_pred1"]), min(results["y_pred2"]))
-    max_val = max(max(results["y_pred1"]), max(results["y_pred2"]))
-    plt.plot([min_val, max_val], [min_val, max_val], "r--")
-
-    plt.title(f"两个模型预测结果比较\n相关性: {results['prediction_correlation']:.4f}")
-    plt.xlabel(f"{results['model1']['name']} 预测值")
-    plt.ylabel(f"{results['model2']['name']} 预测值")
-
-    # 4. 两个模型预测值与实际值的比较
-    plt.subplot(3, 2, 4)
-
-    # 排序以便更清晰地观察趋势
-    sorted_indices = np.argsort(results["y_test"])
-    y_test_sorted = (
-        results["y_test"].iloc[sorted_indices]
-        if isinstance(results["y_test"], pd.Series)
-        else results["y_test"][sorted_indices]
-    )
-    y_pred1_sorted = results["y_pred1"][sorted_indices]
-    y_pred2_sorted = results["y_pred2"][sorted_indices]
-
-    plt.scatter(
-        range(len(y_test_sorted)),
-        y_test_sorted,
-        color="black",
-        alpha=0.5,
-        label="实际值",
-    )
-    plt.scatter(
-        range(len(y_test_sorted)),
-        y_pred1_sorted,
-        color="blue",
-        alpha=0.3,
-        label=f"{results['model1']['name']} 预测",
-    )
-    plt.scatter(
-        range(len(y_test_sorted)),
-        y_pred2_sorted,
-        color="green",
-        alpha=0.3,
-        label=f"{results['model2']['name']} 预测",
-    )
-
-    plt.title("预测值与实际值比较")
-    plt.ylabel("Y染色体浓度")
-    plt.xlabel("样本索引")
-    plt.legend()
-
-    # 5. BMI模型的多项式拟合曲线
-    plt.subplot(3, 2, 5)
-
-    # 准备数据用于绘制拟合曲线
-    X1 = results["X1"].values
-    y = results["y"].values
-    model1 = results["model1"]["model"]
-    degree = results["degree"]
-
-    # 排序以获得平滑的曲线
-    sorted_indices = np.argsort(X1[:, 0])
-    X1_sorted = X1[sorted_indices]
-
-    # 使用模型进行预测
-    y_pred1_smooth = model1.predict(X1_sorted)
-
-    # 绘制散点图和拟合曲线
-    plt.scatter(X1[:, 0], y, alpha=0.5, color="blue", label="实际数据")
-    plt.plot(
-        X1_sorted[:, 0],
-        y_pred1_smooth,
-        color="red",
-        linewidth=2,
-        label=f"{degree}次多项式拟合曲线",
-    )
-    plt.title(f"BMI与Y染色体浓度的{degree}次多项式拟合")
-    plt.xlabel("BMI")
-    plt.ylabel("Y染色体浓度")
-    plt.legend()
-
-    # 6. 身高与Y染色体浓度的关系(单独展示身高的影响)
-    plt.subplot(3, 2, 6)
-
-    # 提取身高数据并预测
-    height_data = results["X2"][["身高"]].values
-    sorted_height_indices = np.argsort(height_data[:, 0])
-    height_sorted = height_data[sorted_height_indices]
-
-    # 为了简化可视化，这里使用平均体重作为固定值来预测
-    avg_weight = results["X2"]["体重"].mean()
-    height_weight_pred_data = np.column_stack(
-        (height_sorted[:, 0], np.full_like(height_sorted[:, 0], avg_weight))
-    )
-
-    # 使用模型2进行预测
-    y_pred_height = results["model2"]["model"].predict(height_weight_pred_data)
-
-    # 绘制散点图和拟合曲线
-    plt.scatter(results["X2"]["身高"], y, alpha=0.5, color="green", label="实际数据")
-    plt.plot(
-        height_sorted[:, 0],
-        y_pred_height,
-        color="purple",
-        linewidth=2,
-        label=f"{degree}次多项式拟合曲线(体重固定为平均值)",
-    )
-    plt.title(f"身高与Y染色体浓度的{degree}次多项式拟合")
-    plt.xlabel("身高")
-    plt.ylabel("Y染色体浓度")
-    plt.legend()
-
-    plt.tight_layout()
-    plt.savefig("model_comparison.png", dpi=300, bbox_inches="tight")
-    plt.show()
+    return f"Y染色体浓度 = {simplified_equation}"
 
 
 # 主函数示例，展示如何使用新添加的功能
@@ -494,7 +362,24 @@ def main_example(file_path="./data/附件.xlsx"):
             # 3. 计算每个孕妇的最早达标时间（原有功能）
             individual_results = calculate_reach_time(processed_data)
 
-            # 可以根据需要添加其他分析
+            # 4. 提取并显示多项式模型的数学表达式
+            print("\n=== 多项式模型数学表达式 ===")
+
+            # 提取BMI模型的数学表达式
+            model1 = model_comparison_results["model1"]["model"]
+            degree = model_comparison_results["degree"]
+            bmi_equation = extract_polynomial_equation(model1, ["孕妇BMI"], degree)
+            print(f"\nBMI模型 ({degree}次多项式):")
+            print(bmi_equation)
+
+            # 提取身高体重模型的数学表达式
+            model2 = model_comparison_results["model2"]["model"]
+            height_weight_equation = extract_polynomial_equation(
+                model2, ["身高", "体重"], degree
+            )
+            print(f"\n身高体重模型 ({degree}次多项式):")
+            print(height_weight_equation)
+
             print("\n=== 分析完成 ===")
         else:
             print("\n模型比较失败")
