@@ -241,9 +241,7 @@ def compare_bmi_height_weight_models(processed_data, degree=3):
     print(
         f"模型2 (身高体重) - 训练R²: {model2_train_score:.4f}, 测试R²: {model2_test_score:.4f}"
     )
-    print(
-        f"两个模型预测结果的相关性: {pred_correlation:.4f} (p-value: {pred_p_value:.4f})"
-    )
+    print(f"两个模型预测结果的相关性: {pred_correlation:.4f} (p-value: {pred_p_value})")
     print(f"模型1 MSE: {mse1:.6f}, 模型2 MSE: {mse2:.6f}")
     print(f"模型1 MAE: {mae1:.6f}, 模型2 MAE: {mae2:.6f}")
 

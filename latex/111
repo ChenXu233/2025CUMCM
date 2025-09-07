@@ -1,0 +1,4264 @@
+\begin{lstlisting}[caption={第一问代码}, label={lst:pandas}]
+from pandas import read_excel, DataFrame
+from datetime import datetime, timedelta
+from matplotlib import pyplot as plt
+from sklearn.linear_model import LinearRegression
+import numpy as np
+import statsmodels.api as sm
+
+# 设置中文显示
+plt.rcParams["font.sans-serif"] = ["SimHei", "SimSun"]
+plt.rcParams["axes.unicode_minus"] = False  # 解决负号显示问题
+
+# 读取数据
+data = read_excel("./data/附件.xlsx", sheet_name="男胎检测数据")
+print(f"原始数据形状: {data.shape}")
+
+
+# 数据预处理函数
+def preprocess_data(data: DataFrame):
+    # 1. 清洗重复数据
+    data.drop_duplicates(inplace=True)
+    print(f"去重后数据形状: {data.shape}")
+
+    # 2. 清洗异常数据
+    data = data[(data["Y染色体浓度"] > 0) & (data["Y染色体浓度"] < 1)]
+    data = data[
+        (data["在参考基因组上比对的比例"] > 0) & (data["在参考基因组上比对的比例"] < 1)
+    ]
+    data = data[(data["重复读段的比例"] < 1) & (data["重复读段的比例"] > 0)]
+    data = data[(data["被过滤掉读段数的比例"] < 1) & (data["被过滤掉读段数的比例"] > 0)]
+    data = data[(data["孕妇BMI"] < 40) & (data["孕妇BMI"] > 15)]
+
+    # 3. 处理缺失数据
+    for i in data.iloc:
+        if not i["末次月经"]:
+            time = i["检测孕周"].split("w")
+            day = int(time[0]) * 7
+            if time[1]:
+                day += int(time[1])
+            i["末次月经"] = (
+                datetime.strptime(i["检测日期"], r"%Y/%m/%d") - timedelta(days=day)
+            ).strftime(r"%Y/%m/%d")
+
+    # 4. 转化孕周数据
+    days = []
+    for i in data["检测孕周"]:
+        time = i.split("w")
+        day = int(time[0]) * 7
+        if time[1]:
+            day += int(time[1])
+        days.append(day)
+    data["检测孕周"] = [i / 7 for i in days]
+
+    # 5. 采用箱线图法（IQR准则）将GC含量异常值删除
+    q1 = data["GC含量"].quantile(0.25)  # 计算下四分位数
+    q3 = data["GC含量"].quantile(0.75)  # 计算上四分位数
+    iqr = q3 - q1  # 计算四分位距
+    lower_bound = q1 - 1.5 * iqr  # 计算下限（Q1 - 1.5IQR）
+    upper_bound = q3 + 1.5 * iqr  # 计算上限（Q3 + 1.5IQR）
+    data = data[(data["GC含量"] >= lower_bound) & (data["GC含量"] <= upper_bound)]
+    print(f"清洗后数据形状: {data.shape}")
+
+    return data
+
+
+# 3D可视化和初步判定
+def visualize_3d(X_week, X_bmi, Y):
+    # 三维图
+    fig1 = plt.figure(figsize=(10, 8))
+    ax1 = fig1.add_subplot(111, projection="3d")
+    ax1.scatter(X_week, X_bmi, Y, c=X_week, cmap="viridis", alpha=0.6)
+    ax1.set_xlabel("孕周")
+    ax1.set_ylabel("孕妇BMI")
+    ax1.set_zlabel("Y染色体浓度")
+    ax1.set_title("三维数据散点图")
+    plt.tight_layout()
+    plt.savefig("三维数据视图.png")
+    plt.close()
+
+    # XY平面投影
+    fig2 = plt.figure(figsize=(8, 6))
+    ax2 = fig2.add_subplot(111)
+    ax2.scatter(X_week, X_bmi, c="red", alpha=0.6)
+    ax2.set_xlabel("孕周")
+    ax2.set_ylabel("孕妇BMI")
+    ax2.set_title("孕妇孕周与BMI散点图")
+    ax2.grid(True)
+    plt.tight_layout()
+    plt.savefig("XY平面投影.png")
+    plt.close()
+
+    # XZ平面投影
+    fig3 = plt.figure(figsize=(8, 6))
+    ax3 = fig3.add_subplot(111)
+
+    # 定义颜色和标签
+    colors = ["purple", "orange", "yellow", "green", "red"]
+    labels = ["20≤BMI<28", "28≤BMI<32", "32≤BMI<36", "36≤BMI<40", "其他"]
+    scatter_plots = []
+
+    # 为每个BMI范围创建一个散点图对象
+    for i in range(len(labels)):
+        if i == 0:
+            mask = (X_bmi >= 20) & (X_bmi < 28)
+        elif i == 1:
+            mask = (X_bmi >= 28) & (X_bmi < 32)
+        elif i == 2:
+            mask = (X_bmi >= 32) & (X_bmi < 36)
+        elif i == 3:
+            mask = (X_bmi >= 36) & (X_bmi < 40)
+        else:
+            mask = (X_bmi < 20) | (X_bmi >= 40)
+
+        if np.any(mask):
+            scatter_plots.append(
+                ax3.scatter(
+                    X_week[mask], Y[mask], c=colors[i], alpha=0.6, label=labels[i]
+                )
+            )
+
+    ax3.set_xlabel("孕周")
+    ax3.set_ylabel("Y染色体浓度")
+    ax3.set_title("孕周与Y染色体浓度散点图")
+    ax3.grid(True)
+    ax3.legend(title="BMI范围", loc="upper right")
+    plt.tight_layout()
+    plt.savefig("XZ平面投影.png")
+    plt.close()
+
+    # YZ平面投影
+    fig4 = plt.figure(figsize=(8, 6))
+    ax4 = fig4.add_subplot(111)
+    # 定义颜色和标签
+    colors = ["purple", "orange", "yellow", "green", "red"]
+    labels = [
+        "8≤孕周<12",
+        "12≤孕周<16",
+        "16≤孕周<20",
+        "20≤孕周<24",
+        "24≤孕周<28",
+    ]
+    scatter_plots = []
+
+    # 为每个BMI范围创建一个散点图对象
+    for i in range(len(labels)):
+        if i == 0:  # 8≤孕周<12
+            mask = (X_week >= 8) & (X_week < 12)
+        elif i == 1:  # 12≤孕周<16
+            mask = (X_week >= 12) & (X_week < 16)
+        elif i == 2:  # 16≤孕周<20
+            mask = (X_week >= 16) & (X_week < 20)
+        elif i == 3:  # 20≤孕周<24
+            mask = (X_week >= 20) & (X_week < 24)
+        else:  # 其他
+            mask = (X_week < 8) | (X_week >= 24)
+
+        if np.any(mask):
+            scatter_plots.append(
+                ax4.scatter(
+                    X_bmi[mask], Y[mask], c=colors[i], alpha=0.6, label=labels[i]
+                )
+            )
+
+    ax4.set_xlabel("孕妇BMI")
+    ax4.set_ylabel("Y染色体浓度")
+    ax4.set_title("孕妇BMI与Y染色体浓度散点图")
+    ax4.grid(True)
+    # 添加图例
+    ax4.legend(title="BMI范围", loc="upper right")
+    plt.tight_layout()
+    plt.savefig("YZ平面投影.png")
+    plt.close()
+
+    print("3D数据可视化图已分开保存为4个单独的图片")
+
+
+# 多元回归模型拟合
+def perform_regression(X_week, X_bmi, Y):
+    # 1. 对BMI进行线性拟合
+    # 将X_bmi转换为2D数组
+    X_bmi_reshaped = X_bmi.reshape(-1, 1)
+    linear_bmi_model = LinearRegression()
+    linear_bmi_model.fit(X_bmi_reshaped, Y)
+    linear_bmi_r2 = linear_bmi_model.score(X_bmi_reshaped, Y)
+
+    # 2. 对孕周进行三次多项式拟合
+    # 创建三次多项式特征
+    X_week_poly3 = np.hstack(
+        [X_week.reshape(-1, 1), (X_week**2).reshape(-1, 1), (X_week**3).reshape(-1, 1)]
+    )
+    poly3_week_model = LinearRegression()
+    poly3_week_model.fit(X_week_poly3, Y)
+    poly3_week_r2 = poly3_week_model.score(X_week_poly3, Y)
+
+    # 3. 创建真正的多元回归模型（同时考虑BMI和孕周的影响）
+    # 组合特征：BMI + 孕周一次项 + 孕周二次项 + 孕周三次项
+    X_combined = np.hstack(
+        [
+            X_bmi.reshape(-1, 1),
+            X_week.reshape(-1, 1),
+            (X_week**2).reshape(-1, 1),
+            (X_week**3).reshape(-1, 1),
+        ]
+    )
+
+    # 拟合多元回归模型
+    combined_model = LinearRegression()
+    combined_model.fit(X_combined, Y)
+    combined_r2 = combined_model.score(X_combined, Y)
+
+    # 输出结果
+    print("\n回归模型结果:")
+    print(f"BMI线性回归 R² = {linear_bmi_r2:.4f}")
+    print(f"孕周三次多项式回归 R² = {poly3_week_r2:.4f}")
+    print(f"多元回归模型（BMI + 孕周三次多项式） R² = {combined_r2:.4f}")
+
+    return linear_bmi_model, poly3_week_model, combined_model
+
+
+# 显著性检验
+def significance_test(X_week, X_bmi, Y):
+    # 确保X_bmi是一维数组
+    if len(X_bmi.shape) > 1 and X_bmi.shape[1] == 1:
+        X_bmi_flat = X_bmi.flatten()
+    else:
+        X_bmi_flat = X_bmi
+
+    # 1. BMI线性回归显著性检验
+    X_bmi_with_constant = sm.add_constant(X_bmi_flat)
+    bmi_linear_reg = sm.OLS(Y, X_bmi_with_constant).fit()
+    print("\n1. BMI线性回归显著性检验结果:")
+    print(bmi_linear_reg.summary())
+    # F检验结果输出
+    print(
+        f"BMI线性回归 F检验: F-statistic = {bmi_linear_reg.fvalue:.4f}, p-value = {bmi_linear_reg.f_pvalue:.6f}"
+    )
+
+    # 2. 孕周三次多项式回归显著性检验
+    # 创建三次多项式特征
+    week_poly_features = np.column_stack([X_week, X_week**2, X_week**3])
+    week_poly_with_constant = sm.add_constant(week_poly_features)
+    week_poly_reg = sm.OLS(Y, week_poly_with_constant).fit()
+    print("\n2. 孕周三次多项式回归显著性检验结果:")
+    print(week_poly_reg.summary())
+    # F检验结果输出
+    print(
+        f"孕周三次多项式回归 F检验: F-statistic = {week_poly_reg.fvalue:.4f}, p-value = {week_poly_reg.f_pvalue}"
+    )
+
+    # 3. 复合模型显著性检验（BMI线性 + 孕周三次多项式）
+    combined_features = np.column_stack([X_bmi_flat, X_week, X_week**2, X_week**3])
+    combined_with_constant = sm.add_constant(combined_features)
+    combined_reg = sm.OLS(Y, combined_with_constant).fit()
+    print("\n3. 复合模型（BMI线性 + 孕周三次多项式）显著性检验结果:")
+    print(combined_reg.summary())
+    # F检验结果输出
+    print(
+        f"复合模型 F检验: F-statistic = {combined_reg.fvalue:.4f}, p-value = {combined_reg.f_pvalue}"
+    )
+
+    # 计算p值
+    print("\n系数显著性分析:")
+    print(f"BMI线性回归系数p值: {bmi_linear_reg.pvalues[1]:.6f}")
+    print(
+        f"孕周三次多项式回归系数p值: 常数项={week_poly_reg.pvalues[0]:.6f}, 一次项={week_poly_reg.pvalues[1]:.6f}, 二次项={week_poly_reg.pvalues[2]:.6f}, 三次项={week_poly_reg.pvalues[3]:.6f}"
+    )
+    print(
+        f"复合模型系数p值: 常数项={combined_reg.pvalues[0]:.6f}, BMI系数={combined_reg.pvalues[1]:.6f}, 孕周一次项={combined_reg.pvalues[2]:.6f}, 孕周二次项={combined_reg.pvalues[3]:.6f}, 孕周三次项={combined_reg.pvalues[4]:.6f}"
+    )
+
+    # 相关性分析
+    print("\n自变量相关性分析:")
+    # 计算BMI和孕周的相关性
+    if len(X_week.shape) > 1:
+        X_week_flat = X_week.flatten()
+    else:
+        X_week_flat = X_week
+
+    corr_bmi_week = np.corrcoef(X_bmi_flat, X_week_flat)[0, 1]
+    print(f"BMI与孕周的相关系数: {corr_bmi_week:.6f}")
+
+    # 计算决定系数R^2
+    print("\n模型拟合优度:")
+    print(f"BMI线性回归 R^2 = {bmi_linear_reg.rsquared:.6f}")
+    print(f"孕周三次多项式回归 R^2 = {week_poly_reg.rsquared:.6f}")
+    print(f"复合模型 R^2 = {combined_reg.rsquared:.6f}")
+
+
+# 可视化回归结果
+def visualize_independent_and_combined_fit(
+    X_week, X_bmi, Y, linear_bmi_model, poly3_week_model, combined_model
+):
+    # 创建一个新的图形
+    fig = plt.figure(figsize=(18, 12))
+
+    # 生成网格点用于绘制回归曲面
+    x_min, x_max = X_week.min() - 1, X_week.max() + 1
+    y_min, y_max = X_bmi.min() - 1, X_bmi.max() + 1
+    week_grid, bmi_grid = np.meshgrid(
+        np.linspace(x_min, x_max, 50), np.linspace(y_min, y_max, 50)
+    )
+
+    # BMI线性拟合可视化
+    ax1 = fig.add_subplot(221, projection="3d")
+    ax1.scatter(X_week, X_bmi, Y, c="blue", alpha=0.3, label="原始数据")
+
+    # 预测BMI线性拟合的值
+    zz_bmi_linear = linear_bmi_model.predict(bmi_grid.ravel().reshape(-1, 1)).reshape(
+        bmi_grid.shape
+    )
+    ax1.plot_surface(week_grid, bmi_grid, zz_bmi_linear, alpha=0.5, cmap="viridis")
+
+    ax1.set_xlabel("孕周")
+    ax1.set_ylabel("孕妇BMI")
+    ax1.set_zlabel("Y染色体浓度")
+    ax1.set_title(
+        f"BMI线性拟合 (R^2 = {linear_bmi_model.score(X_bmi.reshape(-1, 1), Y):.4f})"
+    )
+
+    # 孕周三次多项式拟合可视化
+    ax2 = fig.add_subplot(222, projection="3d")
+    ax2.scatter(X_week, X_bmi, Y, c="blue", alpha=0.3, label="原始数据")
+
+    # 预测孕周三次多项式拟合的值
+    week_grid_poly3 = np.hstack(
+        [
+            week_grid.ravel().reshape(-1, 1),
+            (week_grid.ravel() ** 2).reshape(-1, 1),
+            (week_grid.ravel() ** 3).reshape(-1, 1),
+        ]
+    )
+    zz_week_poly3 = poly3_week_model.predict(week_grid_poly3).reshape(week_grid.shape)
+    ax2.plot_surface(week_grid, bmi_grid, zz_week_poly3, alpha=0.5, cmap="plasma")
+
+    ax2.set_xlabel("孕周")
+    ax2.set_ylabel("孕妇BMI")
+    ax2.set_zlabel("Y染色体浓度")
+
+    # 计算三次多项式的R²值
+    X_week_poly3 = np.hstack(
+        [X_week.reshape(-1, 1), (X_week**2).reshape(-1, 1), (X_week**3).reshape(-1, 1)]
+    )
+    ax2.set_title(
+        f"孕周三次多项式拟合 (R^2 = {poly3_week_model.score(X_week_poly3, Y):.4f})"
+    )
+
+    # 多元回归模型可视化
+    ax3 = fig.add_subplot(223, projection="3d")
+    ax3.scatter(X_week, X_bmi, Y, c="blue", alpha=0.3, label="原始数据")
+
+    # 准备多元回归模型的输入特征
+    combined_features_grid = np.column_stack(
+        [
+            bmi_grid.ravel(),
+            week_grid.ravel(),
+            week_grid.ravel() ** 2,
+            week_grid.ravel() ** 3,
+        ]
+    )
+
+    # 计算多元回归模型的预测值
+    zz_combined = combined_model.predict(combined_features_grid).reshape(
+        week_grid.shape
+    )
+
+    ax3.plot_surface(week_grid, bmi_grid, zz_combined, alpha=0.5, cmap="inferno")
+    ax3.set_xlabel("孕周")
+    ax3.set_ylabel("孕妇BMI")
+    ax3.set_zlabel("Y染色体浓度")
+
+    # 计算多元回归模型的R²值
+    X_combined = np.hstack(
+        [
+            X_bmi.reshape(-1, 1),
+            X_week.reshape(-1, 1),
+            (X_week**2).reshape(-1, 1),
+            (X_week**3).reshape(-1, 1),
+        ]
+    )
+    ax3.set_title(f"多元回归模型 (R^2 = {combined_model.score(X_combined, Y):.4f})")
+
+    # 残差分析图
+    ax4 = fig.add_subplot(224)
+    # 计算实际数据的多元回归预测值
+    combined_pred = combined_model.predict(X_combined)
+    residuals = Y - combined_pred
+    ax4.scatter(combined_pred, residuals, alpha=0.6)
+    ax4.axhline(y=0, color="r", linestyle="-")
+    ax4.set_xlabel("预测值")
+    ax4.set_ylabel("残差")
+    ax4.set_title("多元回归残差分析")
+    ax4.grid(True)
+
+    plt.tight_layout()
+    plt.savefig("独立与复合拟合3D可视化.png")
+    print("独立与复合拟合3D可视化图已保存为'独立与复合拟合3D可视化.png'")
+
+
+# 生成各维度的回归曲线图
+def plot_individual_regressions(X_week, X_bmi, Y, linear_bmi_model, poly3_week_model):
+    # 创建图形
+    fig, axes = plt.subplots(1, 2, figsize=(15, 6))
+
+    # 1. 孕周与Y染色体浓度的关系（控制BMI为平均值）
+    ax1 = axes[0]
+
+    x_range = np.linspace(X_week.min(), X_week.max(), 100)
+
+    # 创建三次多项式特征
+    week_range_poly3 = np.hstack(
+        [
+            x_range.reshape(-1, 1),
+            (x_range**2).reshape(-1, 1),
+            (x_range**3).reshape(-1, 1),
+        ]
+    )
+
+    # 使用孕周三次多项式模型进行预测
+    y_pred_week_poly3 = poly3_week_model.predict(week_range_poly3)
+
+    # 计算原始数据的三次多项式特征用于R²
+    X_week_poly3 = np.hstack(
+        [X_week.reshape(-1, 1), (X_week**2).reshape(-1, 1), (X_week**3).reshape(-1, 1)]
+    )
+
+    # 绘制原始数据散点图（按BMI分组着色）
+    ax1.scatter(X_week, Y, c=X_bmi, cmap="viridis", alpha=0.6, label="原始数据")
+
+    ax1.plot(
+        x_range,
+        y_pred_week_poly3,
+        "b-.",
+        linewidth=2,
+        label=f"三次多项式回归 (R^2 = {poly3_week_model.score(X_week_poly3, Y):.4f})",
+    )
+
+    ax1.set_xlabel("孕周")
+    ax1.set_ylabel("Y染色体浓度")
+    ax1.set_title("孕周与Y染色体浓度的关系")
+    ax1.legend()
+    ax1.grid(True)
+
+    # 2. BMI与Y染色体浓度的关系
+    ax2 = axes[1]
+
+    bmi_range = np.linspace(X_bmi.min(), X_bmi.max(), 100).reshape(-1, 1)
+
+    # 使用BMI线性模型进行预测
+    y_pred_bmi_linear = linear_bmi_model.predict(bmi_range)
+
+    ax2.scatter(X_bmi, Y, c=X_bmi, cmap="plasma", alpha=0.6, label="原始数据")
+
+    # 绘制回归曲线
+    ax2.plot(
+        bmi_range,
+        y_pred_bmi_linear,
+        "r-",
+        linewidth=2,
+        label=f"线性回归 (R^2 = {linear_bmi_model.score(X_bmi.reshape(-1, 1), Y):.4f})",
+    )
+
+    ax2.set_xlabel("BMI")
+    ax2.set_ylabel("Y染色体浓度")
+    ax2.set_title("BMI与Y染色体浓度的关系")
+    ax2.legend()
+    ax2.grid(True)
+
+    plt.tight_layout()
+    plt.savefig("各维度回归曲线图.png")
+    print("各维度回归曲线图已保存为'各维度回归曲线图.png'")
+
+
+# 输出回归模型的数学表达式
+def print_regression_expressions(linear_bmi_model, poly3_week_model, combined_model):
+    print("\n回归模型数学表达式:")
+
+    # BMI线性回归表达式
+    linear_coef = linear_bmi_model.coef_
+    linear_intercept = linear_bmi_model.intercept_
+    print("1. BMI线性回归:")
+    print(f"Y染色体浓度 = {linear_intercept:.6f} + {linear_coef[0]:.6f}*BMI")
+
+    # 孕周三次多项式回归表达式
+    poly3_coef = poly3_week_model.coef_
+    poly3_intercept = poly3_week_model.intercept_
+    print("\n2. 孕周三次多项式回归:")
+    print(
+        f"Y染色体浓度 = {poly3_intercept:.6f} + {poly3_coef[0]:.6f}*孕周 + {poly3_coef[1]:.6f}*孕周^2 + {poly3_coef[2]:.6f}*孕周^3"
+    )
+
+    # 多元回归模型表达式
+    combined_coef = combined_model.coef_
+    combined_intercept = combined_model.intercept_
+    print("\n3. 多元回归模型 (BMI + 孕周三次多项式):")
+    print(
+        f"Y染色体浓度 = {combined_intercept:.6f} + {combined_coef[0]:.6f}*BMI + {combined_coef[1]:.6f}*孕周 + {combined_coef[2]:.6f}*孕周^2 + {combined_coef[3]:.6f}*孕周^3"
+    )
+
+
+# 数据预处理
+processed_data = preprocess_data(data.copy())
+
+X_week = processed_data["检测孕周"].values
+X_bmi = processed_data["孕妇BMI"].values
+Y = processed_data["Y染色体浓度"].values
+
+print("数据范围：   孕周：  BMI： Y染色体浓度：")
+print("数据最大值:", np.array(X_week).max(), np.array(X_bmi).max(), np.array(Y).max())
+print("数据最小值:", np.array(X_week).min(), np.array(X_bmi).min(), np.array(Y).min())
+# 执行3D可视化
+visualize_3d(X_week, X_bmi, Y)
+
+# 执行显著性检验
+significance_test(X_week, X_bmi, Y)
+
+
+# 执行回归分析
+linear_bmi_model, poly3_week_model, combined_model = perform_regression(
+    X_week, X_bmi, Y
+)
+
+
+# 执行独立与复合拟合可视化
+visualize_independent_and_combined_fit(
+    X_week, X_bmi, Y, linear_bmi_model, poly3_week_model, combined_model
+)
+# 执行回归模型数学表达式输出
+print_regression_expressions(linear_bmi_model, poly3_week_model, combined_model)
+
+# 执行各维度回归曲线图绘制
+plot_individual_regressions(X_week, X_bmi, Y, linear_bmi_model, poly3_week_model)
+
+
+# 保存处理后的数据供后续分析使用
+processed_data.to_excel("processed_data.xlsx", index=False)
+print("\n处理后的数据已保存为'processed_data.xlsx'")
+
+\end{lstlisting}
+
+\begin{lstlisting}[caption={第二问代码}, label={lst:pandas}]
+import pandas as pd
+import numpy as np
+from sklearn.linear_model import LinearRegression
+from sklearn.preprocessing import PolynomialFeatures
+import matplotlib.pyplot as plt
+from datetime import datetime, timedelta
+import warnings
+from scipy.optimize import minimize
+from scipy import stats
+
+warnings.filterwarnings("ignore")
+# 设置中文显示
+plt.rcParams["font.sans-serif"] = ["SimHei", "SimSun"]
+plt.rcParams["axes.unicode_minus"] = False
+
+# 全局设置
+default_threshold = 0.04
+
+
+# 预处理数据
+def preprocess_data(file_path):
+    """预处理数据"""
+    # 读取数据
+    data = pd.read_excel(file_path, sheet_name="男胎检测数据")
+
+    # 1. 清洗重复数据
+    data.drop_duplicates(inplace=True)
+    print(f"去重后数据形状: {data.shape}")
+
+    # 2. 清洗异常数据
+    data = data[(data["Y染色体浓度"] > 0) & (data["Y染色体浓度"] < 1)]
+    data = data[
+        (data["在参考基因组上比对的比例"] > 0) & (data["在参考基因组上比对的比例"] < 1)
+    ]
+    data = data[(data["重复读段的比例"] < 1) & (data["重复读段的比例"] > 0)]
+    data = data[(data["被过滤掉读段数的比例"] < 1) & (data["被过滤掉读段数的比例"] > 0)]
+    data = data[(data["孕妇BMI"] < 40) & (data["孕妇BMI"] > 15)]
+
+    # 3. 处理缺失数据
+    for i in data.iloc:
+        if not i["末次月经"]:
+            time = i["检测孕周"].split("w")
+            day = int(time[0]) * 7
+            if time[1]:
+                day += int(time[1])
+            i["末次月经"] = (
+                datetime.strptime(i["检测日期"], r"%Y/%m/%d") - timedelta(days=day)
+            ).strftime(r"%Y/%m/%d")
+
+    # 4. 转化孕周数据
+    days = []
+    for i in data["检测孕周"]:
+        time = i.split("w")
+        day = int(time[0]) * 7
+        if time[1]:
+            day += int(time[1])
+        days.append(day)
+    data["检测孕周"] = [i / 7 for i in days]
+
+    # 5. 采用箱线图法（IQR准则）将GC含量异常值删除
+    q1 = data["GC含量"].quantile(0.25)  # 计算下四分位数
+    q3 = data["GC含量"].quantile(0.75)  # 计算上四分位数
+    iqr = q3 - q1  # 计算四分位距
+    lower_bound = q1 - 1.5 * iqr  # 计算下限（Q1 - 1.5IQR）
+    upper_bound = q3 + 1.5 * iqr  # 计算上限（Q3 + 1.5IQR）
+    data = data[(data["GC含量"] >= lower_bound) & (data["GC含量"] <= upper_bound)]
+    print(f"清洗后数据形状: {data.shape}")
+
+    print("清洗后数据形状: ", data.shape)
+    return data
+
+
+# 训练多元回归模型
+def train_multivariate_model(data):
+    """从数据中训练多元回归模型"""
+
+    X = data[["孕妇BMI", "检测孕周"]].values
+    y = data["Y染色体浓度"].values
+
+    # 创建多项式特征（3次多项式）
+    poly = PolynomialFeatures(degree=3, include_bias=False)
+    X_poly = poly.fit_transform(X)
+
+    # 训练线性回归模型
+    model = LinearRegression()
+    model.fit(X_poly, y)
+
+    # 输出模型系数，用于调试
+    print("多元回归模型已训练完成")
+    print(f"模型截距: {model.intercept_}")
+    print(f"模型系数: {model.coef_}")
+
+    return model, poly
+
+
+# 计算最早达标时间的函数
+def calculate_reach_time(group, threshold, model=None, poly=None):
+    # 获取该孕妇的BMI
+    bmi = group["孕妇BMI"].mean()
+
+    # 筛选出达标的记录
+    qualified = group[group["Y染色体浓度"] >= threshold]
+
+    # 获取该孕妇的检测次数
+    test_count = len(group)
+
+    # 情况1：数据量大于等于3，且有达标记录
+    if test_count > 3 and not qualified.empty:
+        # 使用多项式拟合找出最早达标时间
+        X = group["检测孕周"].values.reshape(-1, 1)
+        y = group["Y染色体浓度"].values
+
+        # 使用4次多项式拟合
+        poly_individual = PolynomialFeatures(degree=3)
+        X_poly = poly_individual.fit_transform(X)
+
+        model_individual = LinearRegression()
+        model_individual.fit(X_poly, y)
+
+        # 寻找最早达标时间（从最小孕周开始搜索）
+        min_week = group["检测孕周"].min()
+        max_week = group["检测孕周"].max()
+        step = 0.1
+
+        for week in np.arange(min_week, max_week + 10, step):
+            week_poly = poly_individual.transform([[week]])
+            predicted_y = model_individual.predict(week_poly)[0]
+            if predicted_y >= threshold:
+                return {"达标时间": week, "方法": "多项式拟合"}
+
+        # 如果拟合曲线没有找到达标时间，回退到直接查找
+        return {"达标时间": qualified["检测孕周"].min(), "方法": "直接查找"}
+
+    # 情况2：数据量小于等于3，且有达标记录
+    elif not qualified.empty:
+        return {"达标时间": qualified["检测孕周"].min(), "方法": "直接查找"}
+
+    # 情况3：没有达标记录，使用多元回归模型计算
+    else:
+        if model is None or poly is None:
+            raise ValueError("多元回归模型未提供")
+
+        # 搜索达标时间
+        for week in np.arange(10, 30, 0.1):  # 从10周到30周，以周为单位
+            week_value = week / 7  # 转换为周
+            # 准备特征向量 [BMI, 孕周]
+            features = np.array([[bmi, week_value]])
+            # 转换为多项式特征
+            features_poly = poly.transform(features)
+            # 预测Y染色体浓度
+            predicted_y = model.predict(features_poly)[0]
+
+            if predicted_y >= threshold:
+                return {"达标时间": week, "方法": "多元回归模型"}
+
+        # 如果仍未找到，返回None
+        return {"达标时间": None, "方法": "无达标时间"}
+
+
+# 获取每个孕妇的最早达标时间
+def get_individual_reach_time(processed_data, threshold=default_threshold):
+    """计算每个孕妇的最早达标时间"""
+    # 首先训练多元回归模型
+    model, poly = train_multivariate_model(processed_data)
+
+    # 按孕妇代码分组并计算
+    results = processed_data.groupby("孕妇代码").apply(
+        lambda group: calculate_reach_time(group, threshold, model, poly)
+    )
+
+    # 转换为DataFrame
+    results_df = pd.DataFrame(list(results), index=results.index)
+
+    # 添加平均BMI
+    avg_bmi = processed_data.groupby("孕妇代码")["孕妇BMI"].mean()
+    results_df["平均BMI"] = avg_bmi
+
+    # 过滤掉没有达标时间的记录
+    results_df = results_df.dropna(subset=["达标时间"])
+
+    print(f"计算出达标时间的孕妇数量: {len(results_df)}")
+    return results_df
+
+
+# 对BMI进行分组
+def group_by_bmi(individual_results):
+    """对BMI进行分组"""
+    # 创建结果副本
+    bmi_groups = individual_results.copy()
+
+    # 定义BMI分组边界
+    def get_bmi_group(bmi):
+        if 20 <= bmi < 28:
+            return 0  # [20,28)
+        elif 28 <= bmi < 32:
+            return 1  # [28,32)
+        elif 32 <= bmi < 36:
+            return 2  # [32,36)
+        elif 36 <= bmi < 40:
+            return 3  # [36,40)
+        else:
+            return 4  # 40以上
+
+    # 应用分组函数
+    bmi_groups["BMI分组"] = bmi_groups["平均BMI"].apply(get_bmi_group)
+
+    # 计算每个分组的统计信息
+    group_stats = bmi_groups.groupby("BMI分组").agg(
+        {
+            "平均BMI": ["mean", "std", "min", "max"],
+            "达标时间": ["mean", "std"],
+            "方法": lambda x: x.value_counts().to_dict(),
+        }
+    )
+
+    # 重命名列
+    group_stats.columns = [
+        "平均BMI",
+        "BMI标准差",
+        "BMI最小值",
+        "BMI最大值",
+        "平均达标时间",
+        "达标时间标准差",
+        "方法分布",
+    ]
+
+    print("BMI分组数量: 5")
+    return bmi_groups, group_stats
+
+
+# 可视化结果
+def visualize_results(bmi_groups, group_stats):
+    """可视化结果"""
+
+    # 创建图表
+    plt.figure(figsize=(10, 10))
+
+    # 1. BMI与达标时间的散点图，按分组着色
+
+    # 获取有效的分组ID（确保索引存在）
+    valid_group_ids = []
+    for group_id in group_stats.index:
+        if len(bmi_groups[bmi_groups["BMI分组"] == group_id]) > 0:
+            valid_group_ids.append(group_id)
+
+    for idx, group_id in enumerate(valid_group_ids):
+        group_data = bmi_groups[bmi_groups["BMI分组"] == group_id]
+        group_data.sort_values("达标时间")
+
+        group_label = group_stats.loc[group_id].get("BMI分组", f"分组 {idx + 1}")
+
+        # 前95%位置数据达标区间
+        h = group_data["达标时间"].quantile(0.05)
+        print(f"{group_label} 95%位置达标时间: {h}")
+        plt.scatter(
+            group_data["平均BMI"],
+            group_data["达标时间"],
+            alpha=0.6,
+            label=f" {group_label} 95%达标时间：{h:.2f}周",
+        )
+
+    plt.xlabel("BMI")
+    plt.ylabel("达标时间（周）")
+    plt.title("BMI分组与最早达标时间的关系")
+    plt.legend()
+    plt.savefig("bmi_reach_time_scatter.png", dpi=300, bbox_inches="tight")
+    plt.show()
+
+    # 4. 分组统计信息表格
+    plt.axis("tight")
+    plt.axis("off")
+
+    # 准备表格数据
+    table_data = []
+    for idx, group_id in enumerate(valid_group_ids):
+        try:
+            stats = group_stats.loc[group_id]
+            group_label = group_stats.loc[group_id].get("BMI分组", f"分组 {idx + 1}")
+
+            # 获取当前分组的数据
+            group_data = bmi_groups[bmi_groups["BMI分组"] == group_id]
+
+            # 计算达标时间前5%分位数
+            time_5th_percentile = group_data["达标时间"].quantile(0.05)
+
+            # 获取平均BMI
+            avg_bmi = stats.get("平均BMI", 0)
+
+            row = [
+                group_label,
+                f"{avg_bmi:.2f}",
+                f"{time_5th_percentile:.2f}",
+            ]
+            table_data.append(row)
+        except Exception as e:
+            print(f"处理分组 {group_id} 时出错: {e}")
+            continue
+
+    # 创建表格
+    if table_data:
+        table = plt.table(
+            cellText=table_data,
+            colLabels=["BMI分组", "平均BMI", "达标时间前5%分位数"],
+            cellLoc="center",
+            loc="center",
+        )
+        table.auto_set_font_size(False)
+        table.set_fontsize(10)
+        plt.title("BMI分组统计信息")
+
+    plt.tight_layout()
+    plt.savefig("bmi_reach_time_scatter2.png", dpi=300, bbox_inches="tight")
+    plt.show()
+
+
+# 保存结果到Excel文件
+def save_results(
+    processed_data, bmi_groups, group_stats, output_file="bmi_group_results.xlsx"
+):
+    """保存结果到Excel文件"""
+    if bmi_groups is None or group_stats is None:
+        print("请先获取分组结果")
+        return
+
+    with pd.ExcelWriter(output_file) as writer:
+        # 保存原始数据
+        processed_data.to_excel(writer, sheet_name="原始数据", index=False)
+
+        # 保存每个孕妇的结果
+        bmi_groups.to_excel(writer, sheet_name="孕妇达标时间", index=True)
+
+        # 保存分组统计信息
+        group_stats.to_excel(writer, sheet_name="BMI分组统计")
+
+    print(f"结果已保存到 {output_file}")
+
+
+def loss(b, individual_results, time_weight=0.99):
+    """损失函数：计算每个分割区间内的孕妇Y染色体满足条件的前5%分位数加权和，聚类思想
+
+    参数:
+    b: BMI分割点列表，如 [28, 32, 36]
+    individual_results: 包含每个孕妇平均BMI和达标时间的数据框
+    time_weight: 时间损失的权重（范围0-1），默认为0.99
+                - time_weight > 0.5: 时间损失目标优先于聚类损失目标
+                - time_weight < 0.5: 聚类损失目标优先于时间损失目标
+
+    返回:
+    归一化后的加权损失值（范围在0-1之间）
+    """
+    # 确保分割点按升序排列
+    b = sorted(b)
+
+    # 根据分割点将BMI分组
+    def get_bmi_group(bmi_value):
+        for i, point in enumerate(b):
+            if bmi_value < point:
+                return i
+        return len(b)
+
+    # 应用分组
+    grouped_results = individual_results.copy()
+    grouped_results["BMI分组"] = grouped_results["平均BMI"].apply(get_bmi_group)
+
+    # 计算总人数
+    total_count = len(grouped_results)
+
+    length = []
+
+    for i in range(len(b)):
+        if i == 0:
+            length.append(b[i] - 20)
+        else:
+            length.append(b[i] - b[i - 1])
+
+    # 长度方差
+    R = np.var(length)
+
+    # 计算每个分组的前5%分位数和权重
+    loss_value = 0
+    # 聚类损失（组内方差之和）
+    cluster_loss = 0
+
+    for group_id in range(len(b) + 1):
+        # 获取该分组的数据
+        group_data = grouped_results[grouped_results["BMI分组"] == group_id]
+        if len(group_data) == 0:
+            continue
+
+        # 计算该分组的前5%分位数
+        quantile_5 = group_data["达标时间"].quantile(0.05)
+
+        # 计算权重（该分组人数占总人数的比例）
+        weight = len(group_data) / total_count
+
+        # 累加加权损失
+        loss_value += quantile_5 * weight
+
+        # 计算组内BMI方差（聚类思想）
+        if len(group_data) > 1:
+            bmi_variance = group_data["平均BMI"].var()
+            cluster_loss += bmi_variance * weight  # 加权组内方差
+        else:
+            cluster_loss += 0.01 * weight  # 单个样本的方差接近0，用0.01代替
+
+    # 归一化三个变量
+    # 1. 归一化达标时间前5%分位数的加权和
+    # 假设达标时间范围在10到30周之间
+    time_min, time_max = 10, 30
+    normalized_loss_value = (loss_value - time_min) / (time_max - time_min)
+    normalized_loss_value = max(0, min(1, normalized_loss_value))  # 确保在0-1范围内
+
+    # 2. 归一化组内BMI方差的加权和
+    # 计算个体结果中BMI的全局方差作为参考值
+    global_bmi_variance = individual_results["平均BMI"].var()
+    normalized_cluster_loss = (
+        cluster_loss / global_bmi_variance if global_bmi_variance > 0 else 0
+    )
+    normalized_cluster_loss = max(0, min(1, normalized_cluster_loss))  # 确保在0-1范围内
+
+    # 3. 归一化分割点之间长度的方差
+    # 计算理论最大可能的方差值作为参考
+    # 对于n个分割点，最大方差出现在分割点尽可能分散的情况下
+    max_possible_length_var = np.var(
+        [20 + (i + 1) * (20 / (len(b) + 1)) for i in range(len(b))]
+    )
+    normalized_R = R / max_possible_length_var if max_possible_length_var > 0 else 0
+    normalized_R = max(float(0), min(float(1), float(normalized_R)))  # 确保在0-1范围内
+
+    # 加权组合归一化后的损失值
+    # 计算聚类和范围方差的组合权重
+    other_weight = (1 - time_weight) / 2
+
+    final_loss = (
+        time_weight * normalized_loss_value
+        + other_weight * normalized_cluster_loss
+        + other_weight * normalized_R
+    )
+
+    return final_loss
+
+
+# 使用优化后的BMI分割点进行分组
+def group_by_optimized_bmi(individual_results, optimized_b):
+    """使用优化后的BMI分割点进行分组"""
+    # 创建结果副本
+    bmi_groups = individual_results.copy()
+
+    # 根据优化后的分割点将BMI分组
+    def get_bmi_group(bmi_value):
+        for i, point in enumerate(optimized_b):
+            if bmi_value < point:
+                return i
+        return len(optimized_b)
+
+    # 应用分组函数
+    bmi_groups["BMI分组"] = bmi_groups["平均BMI"].apply(get_bmi_group)
+
+    # 计算每个分组的统计信息
+    group_stats = bmi_groups.groupby("BMI分组").agg(
+        {
+            "平均BMI": ["mean", "std", "min", "max"],
+            "达标时间": ["mean", "std", "quantile"],
+            "方法": lambda x: x.value_counts().to_dict(),
+        }
+    )
+
+    # 重命名列
+    group_stats.columns = [
+        "平均BMI",
+        "BMI标准差",
+        "BMI最小值",
+        "BMI最大值",
+        "平均达标时间",
+        "达标时间标准差",
+        "达标时间5%分位数",
+        "方法分布",
+    ]
+
+    # 计算BMI范围
+    group_stats["BMI范围"] = group_stats.apply(
+        lambda row: f"{row['BMI最小值']:.2f} - {row['BMI最大值']:.2f}", axis=1
+    )
+    # 为每个分组创建BMI
+    bmi_labels = []
+    if len(optimized_b) > 0:
+        bmi_labels.append(f"< {optimized_b[0]:.2f}")
+        for i in range(len(optimized_b) - 1):
+            bmi_labels.append(f"{optimized_b[i]:.2f} - {optimized_b[i + 1]:.2f}")
+        bmi_labels.append(f">= {optimized_b[-1]:.2f}")
+    else:
+        bmi_labels.append("所有BMI")
+
+    # 确保标签数量与分组数量匹配
+    if len(bmi_labels) == len(group_stats):
+        group_stats["BMI分组"] = bmi_labels
+    else:
+        print(f"警告: 标签数量({len(bmi_labels)})与分组数量({len(group_stats)})不匹配")
+        # 创建与分组数量相同的标签
+        group_stats["BMI分组"] = [f"分组 {i + 1}" for i in range(len(group_stats))]
+
+    print(f"优化后的BMI分组数量: {len(group_stats)}")
+    return bmi_groups, group_stats
+
+
+def optimize_with_scipy(
+    individual_results,
+    n=3,
+    search_range=(20, 40),
+):
+    """使用SciPy优化函数优化BMI分割点"""
+    min_bmi, max_bmi = search_range
+
+    # 初始解生成函数
+    def generate_initial_solution():
+        # 从individual_results中提取BMI数据
+        bmi_data = individual_results["平均BMI"].values
+
+        # 计算百分位数作为分割点
+        # 例如，如果n=3，则计算25%、50%、75%分位数作为分割点
+        # 这样可以确保每个组的人数大致相等
+        percentiles = np.linspace(100 / (n + 1), 100 * n / (n + 1), n)
+        initial = np.percentile(bmi_data, percentiles)
+
+        # 确保分割点在合理范围内
+        initial = np.clip(initial, min_bmi, max_bmi)
+
+        return np.sort(initial)
+
+    # 目标函数包装器（适配minimize要求）
+    def objective_function(x):
+        return loss(x, individual_results)
+
+    # 边界条件：确保分割点在范围内且递增
+    bounds = [(min_bmi + 0.5, max_bmi - 0.5) for _ in range(n)]
+
+    # 使用SLSQP方法进行优化（支持边界约束）
+    result = minimize(
+        fun=objective_function,
+        x0=generate_initial_solution(),
+        method="SLSQP",
+        bounds=bounds,
+        options={"maxiter": 1000, "disp": True},
+    )
+
+    if result.success:
+        optimized_b = np.sort(result.x)
+        best_loss = result.fun
+        print(f"优化成功，迭代次数: {result.nit}")
+    else:
+        print(f"优化失败: {result.message}")
+        optimized_b = generate_initial_solution()
+        best_loss = objective_function(optimized_b)
+
+    return optimized_b, best_loss
+
+
+# 误差分析函数
+def error_analysis(
+    processed_data, individual_results, optimized_b, threshold=default_threshold
+):
+    """分析检测误差对结果的影响"""
+    print("\n=== 开始误差分析 ===")
+
+    # 定义不同的误差水平
+    error_levels = [0.01, 0.03, 0.05, 0.07, 0.1]  # 1%, 3%, 5%, 7%, 10%
+
+    # 存储不同误差水平下的结果
+    error_results = []
+
+    # 训练原始模型用于比较
+    original_model, original_poly = train_multivariate_model(processed_data)
+
+    # 对每个误差水平进行分析
+    for error_level in error_levels:
+        print(f"\n分析误差水平: {error_level * 100:.0f}%")
+
+        # 创建带有误差的数据副本
+        data_with_error = processed_data.copy()
+
+        # 模拟Y染色体浓度的测量误差（正态分布）
+        np.random.seed(42)  # 保证结果可复现
+        error_values = np.random.normal(
+            loc=0, scale=error_level, size=len(data_with_error)
+        )
+        # 应用误差，确保浓度在合理范围内(0-1)
+        data_with_error["Y染色体浓度"] = np.clip(
+            data_with_error["Y染色体浓度"]
+            + data_with_error["Y染色体浓度"] * error_values,
+            0.001,  # 避免浓度为0
+            0.99,  # 避免浓度为1
+        )
+
+        # 使用带误差的数据重新计算达标时间
+        print("使用带误差的数据重新计算达标时间...")
+        model_with_error, poly_with_error = train_multivariate_model(data_with_error)
+
+        # 计算个体达标时间
+        error_individual_results = data_with_error.groupby("孕妇代码").apply(
+            lambda group: calculate_reach_time(
+                group, threshold, model_with_error, poly_with_error
+            )
+        )
+
+        # 转换为DataFrame
+        error_individual_results_df = pd.DataFrame(
+            list(error_individual_results), index=error_individual_results.index
+        )
+
+        # 添加平均BMI
+        avg_bmi = data_with_error.groupby("孕妇代码")["孕妇BMI"].mean()
+        error_individual_results_df["平均BMI"] = avg_bmi
+
+        # 使用原始优化的分割点进行分组
+        error_bmi_groups, error_group_stats = group_by_optimized_bmi(
+            error_individual_results_df, optimized_b
+        )
+
+        # 计算原始和带误差数据的差异
+        # 合并原始和误差结果以便比较
+        merged_results = pd.merge(
+            individual_results[["平均BMI", "达标时间"]],
+            error_individual_results_df[["平均BMI", "达标时间"]],
+            on="平均BMI",
+            suffixes=["_original", "_with_error"],
+            how="inner",
+        )
+
+        # 计算达标时间差异
+        merged_results["time_diff"] = (
+            merged_results["达标时间_with_error"] - merged_results["达标时间_original"]
+        )
+
+        # 统计差异信息
+        avg_diff = merged_results["time_diff"].mean()
+        std_diff = merged_results["time_diff"].std()
+
+        # 计算误差对达标时间前5%分位数的影响
+        original_5th_quantile = individual_results["达标时间"].quantile(0.05)
+        error_5th_quantile = error_individual_results_df["达标时间"].quantile(0.05)
+        quantile_diff = error_5th_quantile - original_5th_quantile
+
+        # 计算误差对最佳NIPT时点的影响
+        # 对于每个BMI分组，比较原始和带误差数据的最佳时点
+        group_nipt_diff = []
+        for group_id in error_group_stats.index:
+            try:
+                original_group = individual_results[
+                    individual_results["平均BMI"].between(
+                        error_group_stats.loc[group_id, "BMI最小值"],
+                        error_group_stats.loc[group_id, "BMI最大值"],
+                    )
+                ]
+                if len(original_group) > 0:
+                    original_group_5th = original_group["达标时间"].quantile(0.05)
+                    error_group_5th = error_group_stats.loc[
+                        group_id, "达标时间5%分位数"
+                    ]
+                    group_diff = error_group_5th - original_group_5th
+                    group_nipt_diff.append(group_diff)
+            except Exception:
+                continue
+
+        avg_group_nipt_diff = np.mean(group_nipt_diff) if group_nipt_diff else 0
+
+        # 计算原始数据在误差后数据的95%置信区间内的比例
+        # 计算误差后数据的平均值和标准差
+        error_mean = error_individual_results_df["达标时间"].mean()
+        error_std = error_individual_results_df["达标时间"].std()
+
+        # 使用t分布计算置信区间
+        lower_bound = (
+            error_mean
+            - stats.t.ppf(0.975, len(error_individual_results_df) - 1) * error_std
+        )
+        upper_bound = (
+            error_mean
+            + stats.t.ppf(0.975, len(error_individual_results_df) - 1) * error_std
+        )
+
+        # 统计原始数据中落在置信区间内的比例
+        within_confidence_count = individual_results[
+            (individual_results["达标时间"] >= lower_bound)
+            & (individual_results["达标时间"] <= upper_bound)
+        ].shape[0]
+        within_confidence_ratio = within_confidence_count / individual_results.shape[0]
+
+        # 记录结果
+        error_results.append(
+            {
+                "error_level": error_level,
+                "avg_time_diff": avg_diff,
+                "std_time_diff": std_diff,
+                "quantile_diff": quantile_diff,
+                "avg_group_nipt_diff": avg_group_nipt_diff,
+                "error_individual_results": error_individual_results_df,
+                "error_group_stats": error_group_stats,
+                "within_confidence_ratio": within_confidence_ratio,
+                "error_mean": error_mean,
+                "error_std": error_std,
+                "lower_bound": lower_bound,
+                "upper_bound": upper_bound,
+            }
+        )
+
+        print(f"平均达标时间差异: {avg_diff:.3f}周")
+        print(f"达标时间标准差变化: {std_diff:.3f}周")
+        print(f"达标时间前5%分位数差异: {quantile_diff:.3f}周")
+        print(f"分组最佳NIPT时点平均差异: {avg_group_nipt_diff:.3f}周")
+
+    print("\n=== 误差分析完成 ===")
+
+    print("=== 总体95%置信区间分析结果 ===")
+    print("95%置信区间定义：误差后数据的平均值 ± 1.96倍标准差")
+    for i in error_results:
+        print(f"误差水平: {i['error_level'] * 100:.0f}%")
+        print(f"误差后数据的平均值: {i['error_mean']:.3f}周")
+        print(f"误差后数据的标准差: {i['error_std']:.3f}周")
+        print(f"95%置信区间: [{i['lower_bound']:.3f}, {i['upper_bound']:.3f}]周")
+        print(
+            f"原始数据在95%置信区间内的比例为: {i['within_confidence_ratio'] * 100:.2f}%"
+        )
+        if i["within_confidence_ratio"] >= 0.95:
+            print("结论：该误差水平下，原始数据符合95%置信区间要求")
+        else:
+            print("结论：该误差水平下，原始数据不符合95%置信区间要求")
+
+    return error_results
+
+
+# 保存误差分析结果
+def save_error_analysis_results(
+    error_results, output_file="error_analysis_results.xlsx"
+):
+    """保存误差分析结果到Excel文件"""
+    # 添加错误处理，确保error_results不为None
+    if error_results is None:
+        print("错误：error_results为None，无法保存结果")
+        return
+
+    # 检查error_results是否为空
+    if not error_results:
+        # 即使没有数据，也创建一个空的工作表以避免Excel错误
+        with pd.ExcelWriter(output_file) as writer:
+            empty_df = pd.DataFrame([["无误差分析结果"]], columns=["说明"])
+            empty_df.to_excel(writer, sheet_name="误差分析汇总", index=False)
+        print(f"已创建空的误差分析结果文件: {output_file}")
+        return
+
+    try:
+        with pd.ExcelWriter(output_file) as writer:
+            # 保存汇总统计
+            summary_data = []
+            for result in error_results:
+                summary_data.append(
+                    {
+                        "误差水平(%)": result["error_level"] * 100,
+                        "平均达标时间差异(周)": result["avg_time_diff"],
+                        "达标时间标准差(周)": result["std_time_diff"],
+                        "达标时间前5%分位数差异(周)": result["quantile_diff"],
+                        "分组最佳NIPT时点平均差异(周)": result["avg_group_nipt_diff"],
+                        "误差后数据平均值(周)": result["error_mean"],
+                        "误差后数据标准差(周)": result["error_std"],
+                        "95%置信区间下限(周)": result["lower_bound"],
+                        "95%置信区间上限(周)": result["upper_bound"],
+                        "原始数据在置信区间内比例(%)": result["within_confidence_ratio"]
+                        * 100,
+                    }
+                )
+
+            summary_df = pd.DataFrame(summary_data)
+            summary_df.to_excel(writer, sheet_name="误差分析汇总", index=False)
+
+            # 为每个误差水平保存详细分组统计
+            for i, result in enumerate(error_results):
+                sheet_name = f"误差_{result['error_level'] * 100:.0f}%_分组统计"
+                result["error_group_stats"].to_excel(writer, sheet_name=sheet_name)
+
+        print(f"误差分析结果已保存到 {output_file}")
+    except Exception as e:
+        print(f"保存误差分析结果时出错: {str(e)}")
+
+
+# 主函数
+def main(file_path="./data/附件.xlsx", threshold=default_threshold):
+    # 执行分析流程
+    print("=== 数据预处理阶段 ===")
+    processed_data = preprocess_data(file_path)
+
+    print("\n=== 计算个体达标时间 ===")
+    individual_results = get_individual_reach_time(processed_data, threshold)
+
+    print("\n=== 使用scipy优化算法优化BMI分割点 ===")
+    optimized_b, best_loss = optimize_with_scipy(individual_results, n=3)
+    print(f"优化后的BMI分割点: {[round(b, 2) for b in optimized_b]}")
+    print(f"最优损失值: {best_loss:.4f}")
+
+    print("\n=== 使用优化后的分割点进行分组分析 ===")
+    optimized_bmi_groups, optimized_group_stats = group_by_optimized_bmi(
+        individual_results, optimized_b
+    )
+
+    # 打印优化后的分组统计信息
+    print("\n优化后的分组统计信息:")
+    print(
+        optimized_group_stats[
+            [
+                "平均BMI",
+                "BMI范围",
+                "平均达标时间",
+                "达标时间5%分位数",
+                "BMI分组",
+            ]
+        ]
+    )
+
+    # 计算原始分组的损失值进行比较
+    print("\n=== 与原始固定分组方式比较 ===")
+    original_b = [28, 32, 36]  # 原始分组的分割点
+    original_loss_value = loss(original_b, individual_results)
+    print(f"原始分组的损失值: {original_loss_value:.4f}")
+    print(
+        f"优化后损失值改善: {(original_loss_value - best_loss) / original_loss_value * 100:.2f}%"
+    )
+
+    # 可视化和保存结果
+    print("\n=== 可视化和保存结果 ===")
+    visualize_results(optimized_bmi_groups, optimized_group_stats)
+    save_results(
+        processed_data,
+        optimized_bmi_groups,
+        optimized_group_stats,
+        "optimized_bmi_group_results.xlsx",
+    )
+
+    # 也保存原始分组结果用于比较
+    print("\n=== 保存原始分组结果用于比较 ===")
+    original_bmi_groups, original_group_stats = group_by_bmi(individual_results)
+    save_results(
+        processed_data,
+        original_bmi_groups,
+        original_group_stats,
+        "original_bmi_group_results.xlsx",
+    )
+
+    # 执行误差分析
+    print("\n=== 执行误差分析 ===")
+    error_results = error_analysis(
+        processed_data, individual_results, optimized_b, threshold
+    )
+    save_error_analysis_results(error_results)
+
+
+# 执行主函数
+if __name__ == "__main__":
+    main()
+
+\end{lstlisting}
+
+\begin{lstlisting}[caption={第三问代码}, label={lst:pandas}]
+import pandas as pd
+import numpy as np
+from sklearn.linear_model import LinearRegression
+from sklearn.preprocessing import PolynomialFeatures
+import matplotlib.pyplot as plt
+from datetime import datetime, timedelta
+import warnings
+from scipy.optimize import minimize
+from scipy import stats
+import seaborn as sns
+from sklearn.preprocessing import StandardScaler
+from sklearn.model_selection import train_test_split
+from scipy.stats import pearsonr, spearmanr
+from sklearn.pipeline import Pipeline
+import sympy as sp
+
+warnings.filterwarnings("ignore")
+# 设置中文显示
+plt.rcParams["font.sans-serif"] = ["SimHei", "SimSun"]
+plt.rcParams["axes.unicode_minus"] = False
+
+# 全局设置
+default_threshold = 0.04
+quantile = 0.05
+
+
+# 预处理数据
+def load_and_preprocess_data(file_path):
+    """加载并预处理数据"""
+    print("=== 加载并预处理数据 ===")
+    # 读取数据
+    raw_data = pd.read_excel(file_path, sheet_name="男胎检测数据")
+
+    # 1. 清洗重复数据
+    processed_data = raw_data.drop_duplicates().copy()
+    print(f"去重后数据形状: {processed_data.shape}")
+
+    # 2. 清洗异常数据
+    processed_data = processed_data[
+        (processed_data["Y染色体浓度"] > 0) & (processed_data["Y染色体浓度"] < 1)
+    ]
+    processed_data = processed_data[
+        (processed_data["孕妇BMI"] < 40) & (processed_data["孕妇BMI"] > 15)
+    ]
+    processed_data = processed_data[
+        (processed_data["年龄"] > 0) & (processed_data["年龄"] < 60)
+    ]
+
+    # 3. 处理缺失数据
+    for i in processed_data.index:
+        if pd.isna(processed_data.loc[i, "末次月经"]):
+            time = str(processed_data.loc[i, "检测孕周"]).split("w")
+            day = int(time[0]) * 7
+            if len(time) > 1 and time[1]:
+                day += int(time[1])
+            # 假设检测日期格式正确
+            detection_date = datetime.strptime(
+                str(processed_data.loc[i, "检测日期"]), "%Y%m%d"
+            )
+            last_period = detection_date - timedelta(days=day)
+            processed_data.loc[i, "末次月经"] = last_period.strftime("%Y/%m/%d")
+
+    # 4. 转化孕周数据
+    def convert_gestational_week(week_str):
+        time = str(week_str).split("w")
+        day = int(time[0]) * 7
+        if len(time) > 1 and time[1]:
+            day += int(time[1])
+        return day / 7  # 转换为周
+
+    processed_data["检测孕周"] = processed_data["检测孕周"].apply(
+        convert_gestational_week
+    )
+
+    # 5. 采用箱线图法（IQR准则）将GC含量异常值删除
+    q1 = processed_data["GC含量"].quantile(0.25)  # 计算下四分位数
+    q3 = processed_data["GC含量"].quantile(0.75)  # 计算上四分位数
+    iqr = q3 - q1  # 计算四分位距
+    lower_bound = q1 - 1.5 * iqr  # 计算下限（Q1 - 1.5IQR）
+    upper_bound = q3 + 1.5 * iqr  # 计算上限（Q3 + 1.5IQR）
+    processed_data = processed_data[
+        (processed_data["GC含量"] >= lower_bound)
+        & (processed_data["GC含量"] <= upper_bound)
+    ]
+
+    # 采用箱线图法（IQR准则）清理半边在参考基因组上比对的比例
+
+    q1 = processed_data["在参考基因组上比对的比例"].quantile(0.25)  # 计算下四分位数
+    q3 = processed_data["在参考基因组上比对的比例"].quantile(0.75)  # 计算上四分位数
+    iqr = q3 - q1  # 计算四分位距
+    lower_bound = q1 - 1.5 * iqr  # 计算下限（Q1 - 1.5IQR）
+
+    processed_data = processed_data[
+        (processed_data["在参考基因组上比对的比例"] >= lower_bound)
+    ]
+
+    # 采用箱线图法（IQR准则）重复段读数比例
+
+    q1 = processed_data["重复读段的比例"].quantile(0.25)  # 计算下四分位数
+    q3 = processed_data["重复读段的比例"].quantile(0.75)  # 计算上四分位数
+    iqr = q3 - q1  # 计算四分位距
+    upper_bound = q3 + 1.5 * iqr  # 计算上限（Q3 + 1.5IQR）
+
+    processed_data = processed_data[(processed_data["重复读段的比例"] <= upper_bound)]
+
+    # 采用箱线图法（IQR准则）清理被过滤读段数比例
+
+    q1 = processed_data["被过滤掉读段数的比例"].quantile(0.25)  # 计算下四分位数
+    q3 = processed_data["被过滤掉读段数的比例"].quantile(0.75)  # 计算上四分位数
+    iqr = q3 - q1  # 计算四分位距
+    upper_bound = q3 + 1.5 * iqr  # 计算上限（Q3 + 1.5IQR）
+
+    processed_data = processed_data[
+        (processed_data["被过滤掉读段数的比例"] <= upper_bound)
+    ]
+
+    print("箱线图清理后数据形状: ", processed_data.shape)
+
+    # 6. 将IVF妊娠情况转换为数值
+    processed_data["IVF妊娠数值"] = processed_data["IVF妊娠"].apply(
+        lambda x: 1
+        if str(x) == "自然受孕"
+        else 2
+        if "IUI（人工授精）"
+        else 3
+        if "IVF（试管婴儿）"
+        else 4
+    )
+
+    # 7. 计算Y染色体浓度达标情况
+    processed_data["是否达标"] = processed_data["Y染色体浓度"].apply(
+        lambda x: 1 if x >= default_threshold else 0
+    )
+
+    # 8. 计算怀孕次数
+    processed_data["怀孕次数"] = processed_data["怀孕次数"].apply(
+        lambda x: 3 if x == "≥3" else int(x)
+    )
+
+    print(f"预处理后数据形状: {processed_data.shape}")
+    return processed_data
+
+
+def load_and_preprocess_data1(file_path):
+    """加载并预处理数据"""
+    print("=== 加载并预处理数据 ===")
+    # 读取数据
+    raw_data = pd.read_excel(file_path, sheet_name="男胎检测数据")
+
+    # 1. 清洗重复数据
+    processed_data = raw_data.drop_duplicates().copy()
+    print(f"去重后数据形状: {processed_data.shape}")
+
+    # 2. 清洗异常数据
+    processed_data = processed_data[
+        (processed_data["Y染色体浓度"] > 0) & (processed_data["Y染色体浓度"] < 1)
+    ]
+    processed_data = processed_data[
+        (processed_data["孕妇BMI"] < 40) & (processed_data["孕妇BMI"] > 15)
+    ]
+    processed_data = processed_data[
+        (processed_data["年龄"] > 0) & (processed_data["年龄"] < 60)
+    ]
+
+    # 3. 处理缺失数据
+    for i in processed_data.index:
+        if pd.isna(processed_data.loc[i, "末次月经"]):
+            time = str(processed_data.loc[i, "检测孕周"]).split("w")
+            day = int(time[0]) * 7
+            if len(time) > 1 and time[1]:
+                day += int(time[1])
+            # 假设检测日期格式正确
+            detection_date = datetime.strptime(
+                str(processed_data.loc[i, "检测日期"]), "%Y%m%d"
+            )
+            last_period = detection_date - timedelta(days=day)
+            processed_data.loc[i, "末次月经"] = last_period.strftime("%Y/%m/%d")
+
+    # 4. 转化孕周数据
+    def convert_gestational_week(week_str):
+        time = str(week_str).split("w")
+        day = int(time[0]) * 7
+        if len(time) > 1 and time[1]:
+            day += int(time[1])
+        return day / 7  # 转换为周
+
+    processed_data["检测孕周"] = processed_data["检测孕周"].apply(
+        convert_gestational_week
+    )
+
+    # 5. 采用箱线图法（IQR准则）将GC含量异常值删除
+    q1 = processed_data["GC含量"].quantile(0.25)  # 计算下四分位数
+    q3 = processed_data["GC含量"].quantile(0.75)  # 计算上四分位数
+    iqr = q3 - q1  # 计算四分位距
+    lower_bound = q1 - 1.5 * iqr  # 计算下限（Q1 - 1.5IQR）
+    upper_bound = q3 + 1.5 * iqr  # 计算上限（Q3 + 1.5IQR）
+    processed_data = processed_data[
+        (processed_data["GC含量"] >= lower_bound)
+        & (processed_data["GC含量"] <= upper_bound)
+    ]
+
+    # 采用箱线图法（IQR准则）清理半边在参考基因组上比对的比例
+
+    q1 = processed_data["在参考基因组上比对的比例"].quantile(0.25)  # 计算下四分位数
+    q3 = processed_data["在参考基因组上比对的比例"].quantile(0.75)  # 计算上四分位数
+    iqr = q3 - q1  # 计算四分位距
+    lower_bound = q1 - 1.5 * iqr  # 计算下限（Q1 - 1.5IQR）
+
+    processed_data = processed_data[
+        (processed_data["在参考基因组上比对的比例"] >= lower_bound)
+    ]
+
+    # 采用箱线图法（IQR准则）重复段读数比例
+
+    q1 = processed_data["重复读段的比例"].quantile(0.25)  # 计算下四分位数
+    q3 = processed_data["重复读段的比例"].quantile(0.75)  # 计算上四分位数
+    iqr = q3 - q1  # 计算四分位距
+    upper_bound = q3 + 1.5 * iqr  # 计算上限（Q3 + 1.5IQR）
+
+    processed_data = processed_data[(processed_data["重复读段的比例"] <= upper_bound)]
+
+    # 采用箱线图法（IQR准则）清理被过滤读段数比例
+
+    q1 = processed_data["被过滤掉读段数的比例"].quantile(0.25)  # 计算下四分位数
+    q3 = processed_data["被过滤掉读段数的比例"].quantile(0.75)  # 计算上四分位数
+    iqr = q3 - q1  # 计算四分位距
+    upper_bound = q3 + 1.5 * iqr  # 计算上限（Q3 + 1.5IQR）
+
+    processed_data = processed_data[
+        (processed_data["被过滤掉读段数的比例"] <= upper_bound)
+    ]
+
+    print("箱线图清理后数据形状: ", processed_data.shape)
+
+    # 6. 将IVF妊娠情况转换为数值
+    processed_data["IVF妊娠数值"] = processed_data["IVF妊娠"].apply(
+        lambda x: 1
+        if str(x) == "自然受孕"
+        else 2
+        if "IUI（人工授精）"
+        else 3
+        if "IVF（试管婴儿）"
+        else 4
+    )
+
+    # 7. 计算Y染色体浓度达标情况
+    processed_data["是否达标"] = processed_data["Y染色体浓度"].apply(
+        lambda x: 1 if x >= default_threshold else 0
+    )
+
+    # 8. 计算怀孕次数
+    processed_data["怀孕次数"] = processed_data["怀孕次数"].apply(
+        lambda x: 3 if x == "≥3" else int(x)
+    )
+
+    print(f"预处理后数据形状: {processed_data.shape}")
+    return processed_data
+
+
+def calculate_reach_time1(processed_data):
+    """计算每个孕妇的最早达标时间"""
+    # 按孕妇代码分组
+    grouped = processed_data.groupby("孕妇代码")
+
+    results = []
+
+    for _, group in grouped:
+        # 获取该孕妇的基本信息
+        avg_bmi = group["孕妇BMI"].mean()
+        age = group["年龄"].iloc[0]
+        height = group["身高"].iloc[0]
+        weight = group["体重"].mean()
+        ivf = group["IVF妊娠数值"].iloc[0]
+        pregnancy_count = group["怀孕次数"].iloc[0]
+        delivery_count = group["生产次数"].iloc[0]
+        # 筛选出达标的记录
+        qualified = group[group["是否达标"] == 1]
+
+        if not qualified.empty:
+            # 获取最早达标时间
+            earliest_reach_time = qualified["检测孕周"].min()
+
+        else:
+            earliest_reach_time = np.nan
+
+        results.append(
+            {
+                "孕妇代码": group["孕妇代码"].iloc[0],
+                "年龄": age,
+                "身高": height,
+                "体重": weight,
+                "BMI": avg_bmi,
+                "IVF妊娠": ivf,
+                "怀孕次数": pregnancy_count,
+                "生产次数": delivery_count,
+                "最早达标时间": earliest_reach_time,
+                "检测次数": len(group),
+            }
+        )
+
+    individual_results = pd.DataFrame(results)
+    print(f"计算出个体结果的孕妇数量: {len(individual_results)}")
+    return individual_results
+
+
+def compare_bmi_height_weight_models(processed_data, degree=3):
+    """
+    比较BMI模型和身高体重模型对Y染色体浓度的预测能力是否一致
+    使用多项式回归模型（包含高次项）
+
+    参数:
+    processed_data: 预处理后的数据
+    degree: 多项式的次数，默认为2（平方项）
+
+    返回:
+    包含两个模型性能比较的结果字典
+    """
+    print(f"=== 比较BMI模型和身高体重模型 (多项式次数: {degree}) ===")
+
+    # 准备数据
+    # 过滤掉Y染色体浓度不在有效范围内的记录
+    valid_data = processed_data[
+        (processed_data["Y染色体浓度"] > 0) & (processed_data["Y染色体浓度"] < 1)
+    ].copy()
+
+    # 检查是否有足够的数据
+    if len(valid_data) < 10:
+        print("警告: 有效数据量不足，无法进行模型比较")
+        return None
+
+    # 选择特征和目标变量
+    # 检查列名并选择正确的列
+    if "孕妇BMI" in valid_data.columns:
+        # 模型1: 使用BMI作为特征
+        X1 = valid_data[["孕妇BMI"]]
+    else:
+        print("错误: 数据中找不到'孕妇BMI'列")
+        return None
+
+    # 检查身高和体重列是否存在
+    if "身高" not in valid_data.columns or "体重" not in valid_data.columns:
+        print("错误: 数据中找不到'身高'或'体重'列")
+        return None
+
+    # 模型2: 使用身高和体重作为特征
+    X2 = valid_data[["身高", "体重"]]
+
+    # 目标变量
+    y = valid_data["Y染色体浓度"]
+
+    # 分割训练集和验证集
+    # 使用相同的随机状态确保两个模型在相同的数据分割上进行比较
+    X1_train, X1_test, y_train, y_test = train_test_split(
+        X1, y, test_size=0.3, random_state=42
+    )
+
+    # 为第二个模型获取相同的数据分割
+    # 使用相同的索引来确保分割一致
+    X2_train = X2.loc[X1_train.index]
+    X2_test = X2.loc[X1_test.index]
+
+    # 创建多项式回归模型1: BMI多项式模型
+    # 使用Pipeline组合多项式特征转换和线性回归
+    model1 = Pipeline(
+        [
+            ("poly", PolynomialFeatures(degree=degree, include_bias=False)),
+            ("linear", LinearRegression()),
+        ]
+    )
+    model1.fit(X1_train, y_train)
+
+    # 创建多项式回归模型2: 身高体重多项式模型
+    model2 = Pipeline(
+        [
+            ("poly", PolynomialFeatures(degree=degree, include_bias=False)),
+            ("linear", LinearRegression()),
+        ]
+    )
+    model2.fit(X2_train, y_train)
+
+    # 在验证集上评估模型
+    model1_train_score = model1.score(X1_train, y_train)
+    model1_test_score = model1.score(X1_test, y_test)
+
+    model2_train_score = model2.score(X2_train, y_train)
+    model2_test_score = model2.score(X2_test, y_test)
+
+    # 计算预测结果
+    y_pred1 = model1.predict(X1_test)
+    y_pred2 = model2.predict(X2_test)
+
+    # 计算两个模型预测结果的相关性
+    pred_correlation, pred_p_value = pearsonr(y_pred1, y_pred2)
+
+    # 计算均方误差
+    mse1 = np.mean((y_test - y_pred1) ** 2)
+    mse2 = np.mean((y_test - y_pred2) ** 2)
+
+    # 计算平均绝对误差
+    mae1 = np.mean(np.abs(y_test - y_pred1))
+    mae2 = np.mean(np.abs(y_test - y_pred2))
+
+    # 输出结果
+    print(
+        f"模型1 (BMI) - 训练R²: {model1_train_score:.4f}, 测试R²: {model1_test_score:.4f}"
+    )
+    print(
+        f"模型2 (身高体重) - 训练R²: {model2_train_score:.4f}, 测试R²: {model2_test_score:.4f}"
+    )
+    print(
+        f"两个模型预测结果的相关性: {pred_correlation:.4f} (p-value: {pred_p_value:.4f})"
+    )
+    print(f"模型1 MSE: {mse1:.6f}, 模型2 MSE: {mse2:.6f}")
+    print(f"模型1 MAE: {mae1:.6f}, 模型2 MAE: {mae2:.6f}")
+
+    # 判断两个模型是否一致
+    # 可以通过比较R²差异、预测结果相关性等指标
+    # 这里我们设定一些简单的阈值来判断
+    r2_diff = abs(model1_test_score - model2_test_score)
+    # 如果R²差异小于0.05，则认为两个模型一致
+    is_consistent = r2_diff < 0.05
+
+    print(f"两个模型是否一致: {'是' if is_consistent else '否'}")
+
+    # 返回结果
+    results = {
+        "model1": {
+            "name": "BMI模型",
+            "train_score": model1_train_score,
+            "test_score": model1_test_score,
+            "mse": mse1,
+            "mae": mae1,
+            "model": model1,
+        },
+        "model2": {
+            "name": "身高体重模型",
+            "train_score": model2_train_score,
+            "test_score": model2_test_score,
+            "mse": mse2,
+            "mae": mae2,
+            "model": model2,
+        },
+        "prediction_correlation": pred_correlation,
+        "prediction_p_value": pred_p_value,
+        "r2_difference": r2_diff,
+        "is_consistent": is_consistent,
+        "y_test": y_test,
+        "y_pred1": y_pred1,
+        "y_pred2": y_pred2,
+        "X1": X1,  # BMI特征
+        "X2": X2,  # 身高体重特征
+        "y": y,  # 目标变量
+        "degree": degree,  # 多项式次数
+    }
+
+    return results
+
+
+def extract_polynomial_equation(model, feature_names, degree):
+    """
+    提取多项式回归模型的数学表达式
+
+    参数:
+    model: 训练好的多项式回归模型Pipeline
+    feature_names: 特征名称列表
+    degree: 多项式次数
+
+    返回:
+    数学表达式字符串
+    """
+    # 获取PolynomialFeatures和LinearRegression步骤
+    poly = model.named_steps["poly"]
+    linear = model.named_steps["linear"]
+
+    # 获取多项式特征的名称
+    poly_feature_names = poly.get_feature_names_out(feature_names)
+
+    # 获取回归系数
+    coef = linear.coef_
+    intercept = linear.intercept_
+
+    # 创建符号变量
+    symbols = {name: sp.Symbol(name) for name in feature_names}
+
+    # 构建多项式表达式
+    equation = sp.sympify(intercept)
+
+    for i, (feature_name, coefficient) in enumerate(zip(poly_feature_names, coef)):
+        # 处理特征名中的^和空格
+        term = 1
+        parts = feature_name.split()
+        for part in parts:
+            for name, sym in symbols.items():
+                if name in part:
+                    if "^" in part:
+                        var, power = part.split("^")
+                        term *= sym ** int(power)  # type: ignore
+                    else:
+                        term *= sym  # type: ignore
+                    break
+        equation += coefficient * term
+
+    # 简化表达式并转换为字符串
+    simplified_equation = sp.simplify(equation)
+
+    return f"Y染色体浓度 = {simplified_equation}"
+
+
+def simpson_correlation_analysis1(individual_results):
+    """执行辛普森相关性分析"""
+    print("=== 执行辛普森相关性分析 ===")
+
+    # 选择要分析的因素
+    factors = [
+        "年龄",
+        "身高",
+        "体重",
+        "BMI",
+        "IVF妊娠",
+        "怀孕次数",
+        "生产次数",
+    ]
+    target_vars = ["最早达标时间"]
+
+    # 存储相关性结果
+    correlation_results = []
+
+    # 计算每个因素与目标变量的相关性
+    for factor in factors:
+        for target in target_vars:
+            # 过滤掉有缺失值的行
+            valid_data = individual_results.dropna(subset=[factor, target])
+
+            if len(valid_data) > 3:  # 确保有足够的数据点
+                # 皮尔逊相关系数
+                pearson_corr, pearson_p = pearsonr(
+                    valid_data[factor], valid_data[target]
+                )
+                # 斯皮尔曼相关系数
+                spearman_corr, spearman_p = spearmanr(
+                    valid_data[factor], valid_data[target]
+                )
+
+                correlation_results.append(
+                    {
+                        "因素": factor,
+                        "目标变量": target,
+                        "皮尔逊相关系数": pearson_corr,
+                        "皮尔逊P值": pearson_p,
+                        "斯皮尔曼相关系数": spearman_corr,
+                        "斯皮尔曼P值": spearman_p,
+                        "数据点数量": len(valid_data),
+                    }
+                )
+
+    factor_correlations = pd.DataFrame(correlation_results)
+    print("辛普森相关性分析完成")
+    return factor_correlations
+
+
+def perform_stratified_analysis1(
+    individual_results, stratification_factor, strata_count=3
+):
+    """执行分层分析，检测辛普森悖论"""
+    print(f"=== 执行分层分析（按{stratification_factor}分层）===")
+
+    # 创建分层列
+    data = individual_results.dropna(
+        subset=[stratification_factor, "最早达标时间"]
+    ).copy()
+    data[f"{stratification_factor}_分层"] = pd.qcut(
+        data[stratification_factor], strata_count, labels=False
+    )
+
+    # 存储分层分析结果
+    stratified_results = []
+
+    # 总体相关性
+    overall_pearson, overall_pearson_p = pearsonr(data["BMI"], data["最早达标时间"])
+    overall_spearman, overall_spearman_p = spearmanr(data["BMI"], data["最早达标时间"])
+
+    stratified_results.append(
+        {
+            "分层": "总体",
+            f"{stratification_factor}_范围": "全部",
+            "样本数量": len(data),
+            "BMI与达标时间皮尔逊相关": overall_pearson,
+            "BMI与达标时间皮尔逊P值": overall_pearson_p,
+            "BMI与达标时间斯皮尔曼相关": overall_spearman,
+            "BMI与达标时间斯皮尔曼P值": overall_spearman_p,
+        }
+    )
+
+    # 按分层计算相关性
+    for strata in sorted(data[f"{stratification_factor}_分层"].unique()):
+        strata_data = data[data[f"{stratification_factor}_分层"] == strata]
+
+        if len(strata_data) > 3:
+            # 计算分层内的相关性
+            strata_pearson, strata_pearson_p = pearsonr(
+                strata_data["BMI"], strata_data["最早达标时间"]
+            )
+            strata_spearman, strata_spearman_p = spearmanr(
+                strata_data["BMI"], strata_data["最早达标时间"]
+            )
+
+            # 计算分层范围
+            min_val = strata_data[stratification_factor].min()
+            max_val = strata_data[stratification_factor].max()
+
+            stratified_results.append(
+                {
+                    "分层": strata,
+                    f"{stratification_factor}_范围": f"{min_val:.2f}-{max_val:.2f}",
+                    "样本数量": len(strata_data),
+                    "BMI与达标时间皮尔逊相关": strata_pearson,
+                    "BMI与达标时间皮尔逊P值": strata_pearson_p,
+                    "BMI与达标时间斯皮尔曼相关": strata_spearman,
+                    "BMI与达标时间斯皮尔曼P值": strata_spearman_p,
+                }
+            )
+
+    simpson_results = pd.DataFrame(stratified_results)
+    print("分层分析完成")
+    return simpson_results
+
+
+def multivariate_regression_analysis1(individual_results):
+    """执行多元回归分析，综合考虑所有因素"""
+    print("=== 执行多元回归分析 ===")
+
+    # 准备数据
+    regression_data = individual_results.dropna(
+        subset=[
+            "年龄",
+            "身高",
+            "体重",
+            "BMI",
+            "IVF妊娠",
+            "怀孕次数",
+            "生产次数",
+            "最早达标时间",
+        ]
+    ).copy()
+
+    # 选择特征和目标变量
+    X = regression_data[
+        [
+            "年龄",
+            "身高",
+            "体重",
+            "BMI",
+            "IVF妊娠",
+            "怀孕次数",
+            "生产次数",
+        ]
+    ]
+    y = regression_data["最早达标时间"]
+
+    # 标准化特征
+    scaler = StandardScaler()
+    X_scaled = scaler.fit_transform(X)
+
+    # 分割训练集和测试集
+    X_train, X_test, y_train, y_test = train_test_split(
+        X_scaled, y, test_size=0.3, random_state=42
+    )
+
+    # 训练线性回归模型
+    model = LinearRegression()
+    model.fit(X_train, y_train)
+
+    # 评估模型
+    train_score = model.score(X_train, y_train)
+    test_score = model.score(X_test, y_test)
+
+    # 获取特征重要性（系数）
+    feature_importance = pd.DataFrame(
+        {
+            "特征": [
+                "年龄",
+                "身高",
+                "体重",
+                "BMI",
+                "IVF妊娠",
+                "怀孕次数",
+                "生产次数",
+            ],
+            "系数": model.coef_,
+            "绝对值系数": np.abs(model.coef_),
+        }
+    ).sort_values("绝对值系数", ascending=False)
+
+    print(f"模型训练R²得分: {train_score:.4f}")
+    print(f"模型测试R²得分: {test_score:.4f}")
+    print("特征重要性排序:")
+    print(feature_importance)
+
+    regression_results = {
+        "model": model,
+        "scaler": scaler,
+        "train_score": train_score,
+        "test_score": test_score,
+        "feature_importance": feature_importance,
+    }
+
+    return regression_results
+
+
+def analyze_detection_error_impact1(
+    processed_data, error_levels=[0.01, 0.02, 0.03, 0.04, 0.05]
+):
+    """分析检测误差对结果的影响"""
+    print("=== 分析检测误差对结果的影响 ===")
+
+    # 创建原始数据的副本
+    error_analysis_data = processed_data.copy()
+
+    # 存储不同误差水平的结果
+    error_impact_results = []
+
+    for error in error_levels:
+        print(f"分析误差水平: ±{error:.2%}")
+
+        # 为Y染色体浓度添加随机误差
+        np.random.seed(42)  # 保证结果可重现
+        error_data = error_analysis_data.copy()
+
+        # 添加高斯分布的随机误差
+        noise = np.random.normal(0, error, size=len(error_data))
+        error_data["Y染色体浓度_带误差"] = error_data["Y染色体浓度"] + noise
+
+        # 确保浓度在合理范围内
+        error_data["Y染色体浓度_带误差"] = np.clip(
+            error_data["Y染色体浓度_带误差"], 0, 1
+        )
+
+        # 重新计算达标情况
+        error_data["是否达标_带误差"] = error_data["Y染色体浓度_带误差"].apply(
+            lambda x: 1 if x >= default_threshold else 0
+        )
+
+        # 计算误差前后达标情况的一致性
+        consistency = (error_data["是否达标"] == error_data["是否达标_带误差"]).mean()
+
+        # 按孕妇分组，计算误差对达标时间的影响
+        grouped = error_data.groupby("孕妇代码")
+
+        reach_time_differences = []
+
+        for _, group in grouped:
+            # 原始达标时间
+            original_qualified = group[group["是否达标"] == 1]
+            if not original_qualified.empty:
+                original_reach_time = original_qualified["检测孕周"].min()
+            else:
+                original_reach_time = np.nan
+
+            # 带误差的达标时间
+            error_qualified = group[group["是否达标_带误差"] == 1]
+            if not error_qualified.empty:
+                error_reach_time = error_qualified["检测孕周"].min()
+            else:
+                error_reach_time = np.nan
+
+            # 计算差异
+            if pd.notna(original_reach_time) and pd.notna(error_reach_time):
+                difference = error_reach_time - original_reach_time
+                reach_time_differences.append(difference)
+
+        # 计算统计指标
+        if reach_time_differences:
+            avg_diff = np.mean(reach_time_differences)
+            std_diff = np.std(reach_time_differences)
+            abs_diff = np.mean(np.abs(reach_time_differences))
+        else:
+            avg_diff = std_diff = abs_diff = np.nan
+
+        error_impact_results.append(
+            {
+                "误差水平": error,
+                "达标判定一致性": consistency,
+                "平均达标时间差异(周)": avg_diff,
+                "达标时间差异标准差": std_diff,
+                "平均绝对差异(周)": abs_diff,
+            }
+        )
+
+    error_impact_results_df = pd.DataFrame(error_impact_results)
+    print("检测误差影响分析完成")
+    return error_impact_results_df
+
+
+def visualize_correlation_results1(
+    factor_correlations, individual_results, regression_results=None
+):
+    """可视化相关性分析结果"""
+    print("=== 可视化相关性分析结果 ===")
+
+    # 创建画布
+    plt.figure(figsize=(14, 7))
+
+    # 1. 所有因素之间的相关性矩阵热图 (n*n方格形式)
+    plt.subplot(1, 2, 1)
+
+    # 选择要分析的所有因素
+    factors = [
+        "年龄",
+        "身高",
+        "体重",
+        "BMI",
+        "IVF妊娠",
+        "怀孕次数",
+        "生产次数",
+        "最早达标时间",
+    ]
+
+    # 提取因素数据，去除缺失值
+    factors_data = individual_results[factors].dropna()
+
+    # 计算所有因素之间的皮尔逊相关系数
+    correlation_matrix = factors_data.corr(method="pearson")
+
+    # 创建n*n方格形式的热图
+    mask = np.triu(np.ones_like(correlation_matrix, dtype=bool))  # 可选：只显示下三角
+    sns.heatmap(
+        correlation_matrix,
+        annot=True,
+        cmap="coolwarm",
+        center=0,
+        vmin=-1,
+        vmax=1,
+        square=True,
+        cbar_kws={"shrink": 0.8},
+        annot_kws={"size": 10},  # 设置注释字体大小
+        mask=mask,  # 可选：取消注释以只显示下三角
+    )
+    plt.title("所有因素之间的皮尔逊相关系数矩阵")
+    plt.xticks(rotation=45, ha="right")  # 旋转x轴标签以避免重叠
+
+    # 2. 特征重要性条形图
+    if regression_results is not None:
+        plt.subplot(1, 2, 2)
+        importance = regression_results["feature_importance"]
+        sns.barplot(x="系数", y="特征", data=importance, palette="viridis")
+        plt.title("多元回归模型中的特征重要性")
+        plt.xlabel("回归系数")
+
+    plt.tight_layout()
+    plt.savefig("correlation_analysis.png", dpi=300, bbox_inches="tight")
+    plt.show()
+
+
+def visualize_simpson_results1(simpson_results):
+    """可视化辛普森分析结果"""
+    # 创建画布
+    plt.figure(figsize=(12, 6))
+
+    # 绘制分层相关性结果
+    strata_data = simpson_results[simpson_results["分层"] != "总体"]
+    overall_data = simpson_results[simpson_results["分层"] == "总体"].iloc[0]
+
+    plt.bar(
+        strata_data["分层"].astype(str),
+        strata_data["BMI与达标时间皮尔逊相关"],
+        label="分层相关性",
+        color="lightblue",
+    )
+    plt.axhline(
+        y=overall_data["BMI与达标时间皮尔逊相关"],
+        color="red",
+        linestyle="--",
+        label=f"总体相关性: {overall_data['BMI与达标时间皮尔逊相关']:.3f}",
+    )
+
+    plt.title("辛普森悖论分析：分层与总体相关性比较")
+    plt.xlabel("分层")
+    plt.ylabel("BMI与达标时间的皮尔逊相关系数")
+    plt.legend()
+
+    plt.tight_layout()
+    plt.savefig("simpson_analysis.png", dpi=300, bbox_inches="tight")
+    plt.show()
+
+
+def visualize_error_impact1(error_impact_results_df):
+    """可视化检测误差影响分析结果"""
+    # 创建画布
+    plt.figure(figsize=(12, 6))
+
+    # 创建双Y轴图
+    ax1 = plt.gca()
+    ax2 = ax1.twinx()
+
+    # 绘制达标判定一致性
+    sns.lineplot(
+        x="误差水平",
+        y="达标判定一致性",
+        data=error_impact_results_df,
+        marker="o",
+        ax=ax1,
+        color="blue",
+        label="达标判定一致性",
+    )
+
+    # 绘制平均绝对差异
+    sns.lineplot(
+        x="误差水平",
+        y="平均绝对差异(周)",
+        data=error_impact_results_df,
+        marker="s",
+        ax=ax2,
+        color="red",
+        label="平均绝对差异",
+    )
+
+    ax1.set_xlabel("检测误差水平")
+    ax1.set_ylabel("达标判定一致性", color="blue")
+    ax2.set_ylabel("平均绝对差异(周)", color="red")
+    ax1.set_title("检测误差对结果的影响")
+
+    # 合并图例
+    lines1, labels1 = ax1.get_legend_handles_labels()
+    lines2, labels2 = ax2.get_legend_handles_labels()
+    ax1.legend(lines1 + lines2, labels1 + labels2, loc="upper right")
+
+    plt.tight_layout()
+    plt.savefig("error_impact_analysis.png", dpi=300, bbox_inches="tight")
+    plt.show()
+
+
+def save_results1(
+    processed_data,
+    individual_results,
+    factor_correlations,
+    simpson_results=None,
+    regression_results=None,
+    error_impact_results_df=None,
+    output_file="simpson_correlation_results.xlsx",
+):
+    """保存分析结果到Excel文件"""
+    print(f"=== 保存结果到 {output_file} ===")
+
+    with pd.ExcelWriter(output_file) as writer:
+        # 保存预处理后的数据
+        if processed_data is not None:
+            processed_data.to_excel(writer, sheet_name="预处理数据", index=False)
+
+        # 保存个体结果
+        if individual_results is not None:
+            individual_results.to_excel(writer, sheet_name="个体结果", index=False)
+
+        # 保存相关性分析结果
+        if factor_correlations is not None:
+            factor_correlations.to_excel(writer, sheet_name="相关性分析", index=False)
+
+        # 保存辛普森分析结果
+        if simpson_results is not None:
+            simpson_results.to_excel(writer, sheet_name="辛普森分析", index=False)
+
+        # 保存回归分析结果
+        if regression_results is not None:
+            regression_results["feature_importance"].to_excel(
+                writer, sheet_name="回归分析", index=False
+            )
+
+        # 保存误差影响分析结果
+        if error_impact_results_df is not None:
+            error_impact_results_df.to_excel(writer, sheet_name="误差影响", index=False)
+
+    print(f"结果已保存到 {output_file}")
+
+
+# 训练多元回归模型
+def train_multivariate_model(data):
+    """从数据中训练多元回归模型"""
+
+    X = data[["孕妇BMI", "检测孕周"]].values
+    y = data["Y染色体浓度"].values
+
+    # 创建多项式特征（3次多项式）
+    poly = PolynomialFeatures(degree=3, include_bias=False)
+    X_poly = poly.fit_transform(X)
+
+    # 训练线性回归模型
+    model = LinearRegression()
+    model.fit(X_poly, y)
+
+    # 输出模型系数，用于调试
+    print("多元回归模型已训练完成")
+    print(f"模型截距: {model.intercept_}")
+    print(f"模型系数: {model.coef_}")
+
+    return model, poly
+
+
+# 计算最早达标时间的函数
+def calculate_reach_time(group, threshold, model=None, poly=None):
+    # 获取该孕妇的BMI
+    bmi = group["孕妇BMI"].mean()
+
+    # 筛选出达标的记录
+    qualified = group[group["Y染色体浓度"] >= threshold]
+
+    # 获取该孕妇的检测次数
+    test_count = len(group)
+
+    # 情况1：数据量大于等于3，且有达标记录
+    if test_count > 3 and not qualified.empty:
+        # 使用多项式拟合找出最早达标时间
+        X = group["检测孕周"].values.reshape(-1, 1)
+        y = group["Y染色体浓度"].values
+
+        # 使用4次多项式拟合
+        poly_individual = PolynomialFeatures(degree=3)
+        X_poly = poly_individual.fit_transform(X)
+
+        model_individual = LinearRegression()
+        model_individual.fit(X_poly, y)
+
+        # 寻找最早达标时间（从最小孕周开始搜索）
+        min_week = group["检测孕周"].min()
+        max_week = group["检测孕周"].max()
+        step = 0.1
+
+        for week in np.arange(min_week, max_week + 10, step):
+            week_poly = poly_individual.transform([[week]])
+            predicted_y = model_individual.predict(week_poly)[0]
+            if predicted_y >= threshold:
+                return {"达标时间": week, "方法": "多项式拟合"}
+
+        # 如果拟合曲线没有找到达标时间，回退到直接查找
+        return {"达标时间": qualified["检测孕周"].min(), "方法": "直接查找"}
+
+    # 情况2：数据量小于等于3，且有达标记录
+    elif not qualified.empty:
+        return {"达标时间": qualified["检测孕周"].min(), "方法": "直接查找"}
+
+    # 情况3：没有达标记录，使用多元回归模型计算
+    else:
+        if model is None or poly is None:
+            raise ValueError("多元回归模型未提供")
+
+        # 搜索达标时间
+        for week in np.arange(10, 30, 0.1):  # 从10周到30周，以周为单位
+            week_value = week / 7  # 转换为周
+            # 准备特征向量 [BMI, 孕周]
+            features = np.array([[bmi, week_value]])
+            # 转换为多项式特征
+            features_poly = poly.transform(features)
+            # 预测Y染色体浓度
+            predicted_y = model.predict(features_poly)[0]
+
+            if predicted_y >= threshold:
+                return {"达标时间": week, "方法": "多元回归模型"}
+
+        # 如果仍未找到，返回None
+        return {"达标时间": None, "方法": "无达标时间"}
+
+
+# 获取每个孕妇的最早达标时间
+def get_individual_reach_time(processed_data, threshold=default_threshold):
+    """计算每个孕妇的最早达标时间"""
+    # 首先训练多元回归模型
+    model, poly = train_multivariate_model(processed_data)
+
+    # 按孕妇代码分组并计算
+    results = processed_data.groupby("孕妇代码").apply(
+        lambda group: calculate_reach_time(group, threshold, model, poly)
+    )
+
+    # 转换为DataFrame
+    results_df = pd.DataFrame(list(results), index=results.index)
+
+    # 添加平均BMI
+    avg_bmi = processed_data.groupby("孕妇代码")["孕妇BMI"].mean()
+    results_df["平均BMI"] = avg_bmi
+
+    # 过滤掉没有达标时间的记录
+    results_df = results_df.dropna(subset=["达标时间"])
+
+    print(f"计算出达标时间的孕妇数量: {len(results_df)}")
+    return results_df
+
+
+# 对BMI进行分组
+def group_by_bmi(individual_results):
+    """对BMI进行分组"""
+    # 创建结果副本
+    bmi_groups = individual_results.copy()
+
+    # 定义BMI分组边界
+    def get_bmi_group(bmi):
+        if 20 <= bmi < 28:
+            return 0  # [20,28)
+        elif 28 <= bmi < 32:
+            return 1  # [28,32)
+        elif 32 <= bmi < 36:
+            return 2  # [32,36)
+        elif 36 <= bmi < 40:
+            return 3  # [36,40)
+        else:
+            return 4  # 40以上
+
+    # 应用分组函数
+    bmi_groups["BMI分组"] = bmi_groups["平均BMI"].apply(get_bmi_group)
+
+    # 计算每个分组的统计信息
+    group_stats = bmi_groups.groupby("BMI分组").agg(
+        {
+            "平均BMI": ["mean", "std", "min", "max"],
+            "达标时间": ["mean", "std"],
+            "方法": lambda x: x.value_counts().to_dict(),
+        }
+    )
+
+    # 重命名列
+    group_stats.columns = [
+        "平均BMI",
+        "BMI标准差",
+        "BMI最小值",
+        "BMI最大值",
+        "平均达标时间",
+        "达标时间标准差",
+        "方法分布",
+    ]
+
+    print("BMI分组数量: 5")
+    return bmi_groups, group_stats
+
+
+# 可视化结果
+def visualize_results(bmi_groups, group_stats):
+    """可视化结果"""
+
+    # 创建图表
+    plt.figure(figsize=(10, 10))
+
+    # 1. BMI与达标时间的散点图，按分组着色
+
+    # 获取有效的分组ID（确保索引存在）
+    valid_group_ids = []
+    for group_id in group_stats.index:
+        if len(bmi_groups[bmi_groups["BMI分组"] == group_id]) > 0:
+            valid_group_ids.append(group_id)
+
+    for idx, group_id in enumerate(valid_group_ids):
+        group_data = bmi_groups[bmi_groups["BMI分组"] == group_id]
+        group_data.sort_values("达标时间")
+
+        group_label = group_stats.loc[group_id].get("BMI分组", f"分组 {idx + 1}")
+
+        # 前95%位置数据达标区间
+        h = group_data["达标时间"].quantile(quantile)
+        print(f"{group_label} 95%位置达标时间: {h}")
+        plt.scatter(
+            group_data["平均BMI"],
+            group_data["达标时间"],
+            alpha=0.6,
+            label=f" {group_label} 95%达标时间：{h:.2f}周",
+        )
+
+    plt.xlabel("BMI")
+    plt.ylabel("达标时间（周）")
+    plt.title("BMI分组与最早达标时间的关系")
+    plt.legend()
+    plt.savefig("bmi_reach_time_scatter.png", dpi=300, bbox_inches="tight")
+    plt.show()
+
+    # 4. 分组统计信息表格
+    plt.axis("tight")
+    plt.axis("off")
+
+    # 准备表格数据
+    table_data = []
+    for idx, group_id in enumerate(valid_group_ids):
+        try:
+            stats = group_stats.loc[group_id]
+            group_label = group_stats.loc[group_id].get("BMI分组", f"分组 {idx + 1}")
+
+            # 获取当前分组的数据
+            group_data = bmi_groups[bmi_groups["BMI分组"] == group_id]
+
+            # 计算达标时间前5%分位数
+            time_5th_percentile = group_data["达标时间"].quantile(quantile)
+
+            # 获取平均BMI
+            avg_bmi = stats.get("平均BMI", 0)
+
+            row = [
+                group_label,
+                f"{avg_bmi:.2f}",
+                f"{time_5th_percentile:.2f}",
+            ]
+            table_data.append(row)
+        except Exception as e:
+            print(f"处理分组 {group_id} 时出错: {e}")
+            continue
+
+    # 创建表格
+    if table_data:
+        table = plt.table(
+            cellText=table_data,
+            colLabels=["BMI分组", "平均BMI", "达标时间前5%分位数"],
+            cellLoc="center",
+            loc="center",
+        )
+        table.auto_set_font_size(False)
+        table.set_fontsize(10)
+        plt.title("BMI分组统计信息")
+
+    plt.tight_layout()
+    plt.savefig("bmi_reach_time_scatter2.png", dpi=300, bbox_inches="tight")
+    plt.show()
+
+
+# 保存结果到Excel文件
+def save_results(
+    processed_data, bmi_groups, group_stats, output_file="bmi_group_results.xlsx"
+):
+    """保存结果到Excel文件"""
+    if bmi_groups is None or group_stats is None:
+        print("请先获取分组结果")
+        return
+
+    with pd.ExcelWriter(output_file) as writer:
+        # 保存原始数据
+        processed_data.to_excel(writer, sheet_name="原始数据", index=False)
+
+        # 保存每个孕妇的结果
+        bmi_groups.to_excel(writer, sheet_name="孕妇达标时间", index=True)
+
+        # 保存分组统计信息
+        group_stats.to_excel(writer, sheet_name="BMI分组统计")
+
+    print(f"结果已保存到 {output_file}")
+
+
+def loss(b, individual_results, time_weight=0.99, quantile=quantile):
+    """损失函数：计算每个分割区间内的孕妇Y染色体满足条件的前N%分位数加权和，聚类思想
+
+    参数:
+    b: BMI分割点列表，如 [28, 32, 36]
+    individual_results: 包含每个孕妇平均BMI和达标时间的数据框
+    time_weight: 时间损失的权重（范围0-1），默认为0.99
+                - time_weight > 0.5: 时间损失目标优先于聚类损失目标
+                - time_weight < 0.5: 聚类损失目标优先于时间损失目标
+    quantile: 分位数参数，默认为0.05（5%）
+
+    返回:
+    归一化后的加权损失值（范围在0-1之间）
+    """
+    # 确保分割点按升序排列
+    b = sorted(b)
+
+    # 根据分割点将BMI分组
+    def get_bmi_group(bmi_value):
+        for i, point in enumerate(b):
+            if bmi_value < point:
+                return i
+        return len(b)
+
+    # 应用分组
+    grouped_results = individual_results.copy()
+    grouped_results["BMI分组"] = grouped_results["平均BMI"].apply(get_bmi_group)
+
+    # 计算总人数
+    total_count = len(grouped_results)
+
+    length = []
+
+    for i in range(len(b)):
+        if i == 0:
+            length.append(b[i] - 20)
+        else:
+            length.append(b[i] - b[i - 1])
+
+    # 长度方差
+    R = np.var(length)
+
+    # 计算每个分组的前5%分位数和权重
+    loss_value = 0
+    # 聚类损失（组内方差之和）
+    cluster_loss = 0
+
+    for group_id in range(len(b) + 1):
+        # 获取该分组的数据
+        group_data = grouped_results[grouped_results["BMI分组"] == group_id]
+        if len(group_data) == 0:
+            continue
+
+        # 计算该分组的前N%分位数（根据传入的quantile参数）
+        quantile_value = group_data["达标时间"].quantile(quantile)
+
+        # 计算权重（该分组人数占总人数的比例）
+        weight = len(group_data) / total_count
+
+        # 累加加权损失
+        loss_value += quantile_value * weight
+
+        # 计算组内BMI方差（聚类思想）
+        if len(group_data) > 1:
+            bmi_variance = group_data["平均BMI"].var()
+            cluster_loss += bmi_variance * weight  # 加权组内方差
+        else:
+            cluster_loss += 0.01 * weight  # 单个样本的方差接近0，用0.01代替
+
+    # 归一化三个变量
+    # 1. 归一化达标时间前5%分位数的加权和
+    # 假设达标时间范围在10到30周之间
+    time_min, time_max = 10, 30
+    normalized_loss_value = (loss_value - time_min) / (time_max - time_min)
+    normalized_loss_value = max(0, min(1, normalized_loss_value))  # 确保在0-1范围内
+
+    # 2. 归一化组内BMI方差的加权和
+    # 计算个体结果中BMI的全局方差作为参考值
+    global_bmi_variance = individual_results["平均BMI"].var()
+    normalized_cluster_loss = (
+        cluster_loss / global_bmi_variance if global_bmi_variance > 0 else 0
+    )
+    normalized_cluster_loss = max(0, min(1, normalized_cluster_loss))  # 确保在0-1范围内
+
+    # 3. 归一化分割点之间长度的方差
+    # 计算理论最大可能的方差值作为参考
+    # 对于n个分割点，最大方差出现在分割点尽可能分散的情况下
+    max_possible_length_var = np.var(
+        [20 + (i + 1) * (20 / (len(b) + 1)) for i in range(len(b))]
+    )
+    normalized_R = R / max_possible_length_var if max_possible_length_var > 0 else 0
+    normalized_R = max(float(0), min(float(1), float(normalized_R)))  # 确保在0-1范围内
+
+    # 加权组合归一化后的损失值
+    # 计算聚类和范围方差的组合权重
+    other_weight = (1 - time_weight) / 2
+
+    final_loss = (
+        time_weight * normalized_loss_value
+        + other_weight * normalized_cluster_loss
+        + other_weight * normalized_R
+    )
+
+    return final_loss
+
+
+# 使用优化后的BMI分割点进行分组
+def group_by_optimized_bmi(individual_results, optimized_b):
+    """使用优化后的BMI分割点进行分组"""
+    # 创建结果副本
+    bmi_groups = individual_results.copy()
+
+    # 根据优化后的分割点将BMI分组
+    def get_bmi_group(bmi_value):
+        for i, point in enumerate(optimized_b):
+            if bmi_value < point:
+                return i
+        return len(optimized_b)
+
+    # 应用分组函数
+    bmi_groups["BMI分组"] = bmi_groups["平均BMI"].apply(get_bmi_group)
+
+    # 计算每个分组的统计信息
+    group_stats = bmi_groups.groupby("BMI分组").agg(
+        {
+            "平均BMI": ["mean", "std", "min", "max"],
+            "达标时间": ["mean", "std", "quantile"],
+            "方法": lambda x: x.value_counts().to_dict(),
+        }
+    )
+
+    # 重命名列
+    group_stats.columns = [
+        "平均BMI",
+        "BMI标准差",
+        "BMI最小值",
+        "BMI最大值",
+        "平均达标时间",
+        "达标时间标准差",
+        "达标时间5%分位数",
+        "方法分布",
+    ]
+
+    # 计算BMI范围
+    group_stats["BMI范围"] = group_stats.apply(
+        lambda row: f"{row['BMI最小值']:.2f} - {row['BMI最大值']:.2f}", axis=1
+    )
+    # 为每个分组创建BMI
+    bmi_labels = []
+    if len(optimized_b) > 0:
+        bmi_labels.append(f"< {optimized_b[0]:.2f}")
+        for i in range(len(optimized_b) - 1):
+            bmi_labels.append(f"{optimized_b[i]:.2f} - {optimized_b[i + 1]:.2f}")
+        bmi_labels.append(f">= {optimized_b[-1]:.2f}")
+    else:
+        bmi_labels.append("所有BMI")
+
+    # 确保标签数量与分组数量匹配
+    if len(bmi_labels) == len(group_stats):
+        group_stats["BMI分组"] = bmi_labels
+    else:
+        print(f"警告: 标签数量({len(bmi_labels)})与分组数量({len(group_stats)})不匹配")
+        # 创建与分组数量相同的标签
+        group_stats["BMI分组"] = [f"分组 {i + 1}" for i in range(len(group_stats))]
+
+    print(f"优化后的BMI分组数量: {len(group_stats)}")
+    return bmi_groups, group_stats
+
+
+def optimize_with_scipy(
+    individual_results,
+    n=3,
+    search_range=(20, 40),
+):
+    """使用SciPy优化函数优化BMI分割点"""
+    min_bmi, max_bmi = search_range
+
+    # 初始解生成函数
+    def generate_initial_solution():
+        # 从individual_results中提取BMI数据
+        bmi_data = individual_results["平均BMI"].values
+
+        # 计算百分位数作为分割点
+        # 例如，如果n=3，则计算25%、50%、75%分位数作为分割点
+        # 这样可以确保每个组的人数大致相等
+        percentiles = np.linspace(100 / (n + 1), 100 * n / (n + 1), n)
+        initial = np.percentile(bmi_data, percentiles)
+
+        # 确保分割点在合理范围内
+        initial = np.clip(initial, min_bmi, max_bmi)
+
+        return np.sort(initial)
+
+    # 目标函数包装器（适配minimize要求）
+    def objective_function(x):
+        return loss(x, individual_results)
+
+    # 边界条件：确保分割点在范围内且递增
+    bounds = [(min_bmi + 0.5, max_bmi - 0.5) for _ in range(n)]
+
+    # 使用SLSQP方法进行优化（支持边界约束）
+    result = minimize(
+        fun=objective_function,
+        x0=generate_initial_solution(),
+        method="SLSQP",
+        bounds=bounds,
+        options={"maxiter": 1000, "disp": True},
+    )
+
+    if result.success:
+        optimized_b = np.sort(result.x)
+        best_loss = result.fun
+        print(f"优化成功，迭代次数: {result.nit}")
+    else:
+        print(f"优化失败: {result.message}")
+        optimized_b = generate_initial_solution()
+        best_loss = objective_function(optimized_b)
+
+    return optimized_b, best_loss
+
+
+# 误差分析函数
+def error_analysis(
+    processed_data,
+    individual_results,
+    optimized_b,
+    threshold=default_threshold,
+):
+    """分析检测误差对结果的影响"""
+    print("\n=== 开始误差分析 ===")
+
+    # 定义不同的误差水平
+    error_levels = [0.01, 0.03, 0.05, 0.07, 0.1]  # 1%, 3%, 5%, 7%, 10%
+
+    # 存储不同误差水平下的结果
+    error_results = []
+
+    # 训练原始模型用于比较
+    original_model, original_poly = train_multivariate_model(processed_data)
+
+    # 对每个误差水平进行分析
+    for error_level in error_levels:
+        print(f"\n分析误差水平: {error_level * 100:.0f}%")
+
+        # 创建带有误差的数据副本
+        data_with_error = processed_data.copy()
+
+        # 模拟Y染色体浓度的测量误差（正态分布）
+        np.random.seed(42)  # 保证结果可复现
+        error_values = np.random.normal(
+            loc=0, scale=error_level, size=len(data_with_error)
+        )
+        # 应用误差，确保浓度在合理范围内(0-1)
+        data_with_error["Y染色体浓度"] = np.clip(
+            data_with_error["Y染色体浓度"]
+            + data_with_error["Y染色体浓度"] * error_values,
+            0.001,  # 避免浓度为0
+            0.99,  # 避免浓度为1
+        )
+
+        # 使用带误差的数据重新计算达标时间
+        print("使用带误差的数据重新计算达标时间...")
+        model_with_error, poly_with_error = train_multivariate_model(data_with_error)
+
+        # 计算个体达标时间
+        error_individual_results = data_with_error.groupby("孕妇代码").apply(
+            lambda group: calculate_reach_time(
+                group, threshold, model_with_error, poly_with_error
+            )
+        )
+
+        # 转换为DataFrame
+        error_individual_results_df = pd.DataFrame(
+            list(error_individual_results), index=error_individual_results.index
+        )
+
+        # 添加平均BMI
+        avg_bmi = data_with_error.groupby("孕妇代码")["孕妇BMI"].mean()
+        error_individual_results_df["平均BMI"] = avg_bmi
+
+        # 使用原始优化的分割点进行分组
+        error_bmi_groups, error_group_stats = group_by_optimized_bmi(
+            error_individual_results_df, optimized_b
+        )
+
+        # 计算原始和带误差数据的差异
+        # 合并原始和误差结果以便比较
+        merged_results = pd.merge(
+            individual_results[["平均BMI", "达标时间"]],
+            error_individual_results_df[["平均BMI", "达标时间"]],
+            on="平均BMI",
+            suffixes=["_original", "_with_error"],
+            how="inner",
+        )
+
+        # 计算达标时间差异
+        merged_results["time_diff"] = (
+            merged_results["达标时间_with_error"] - merged_results["达标时间_original"]
+        )
+
+        # 统计差异信息
+        avg_diff = merged_results["time_diff"].mean()
+        std_diff = merged_results["time_diff"].std()
+
+        # 计算误差对达标时间前5%分位数的影响
+        original_5th_quantile = individual_results["达标时间"].quantile(quantile)
+        error_5th_quantile = error_individual_results_df["达标时间"].quantile(quantile)
+        quantile_diff = error_5th_quantile - original_5th_quantile
+
+        # 计算误差对最佳NIPT时点的影响
+        # 对于每个BMI分组，比较原始和带误差数据的最佳时点
+        group_nipt_diff = []
+        for group_id in error_group_stats.index:
+            try:
+                original_group = individual_results[
+                    individual_results["平均BMI"].between(
+                        error_group_stats.loc[group_id, "BMI最小值"],
+                        error_group_stats.loc[group_id, "BMI最大值"],
+                    )
+                ]
+                if len(original_group) > 0:
+                    original_group_5th = original_group["达标时间"].quantile(quantile)
+                    error_group_5th = error_group_stats.loc[
+                        group_id, "达标时间5%分位数"
+                    ]
+                    group_diff = error_group_5th - original_group_5th
+                    group_nipt_diff.append(group_diff)
+            except Exception:
+                continue
+
+        avg_group_nipt_diff = np.mean(group_nipt_diff) if group_nipt_diff else 0
+
+        # 计算原始数据在误差后数据的95%置信区间内的比例
+        # 计算误差后数据的平均值和标准差
+        error_mean = error_individual_results_df["达标时间"].mean()
+        error_std = error_individual_results_df["达标时间"].std()
+
+        # 使用t分布计算置信区间
+        lower_bound = (
+            error_mean
+            - stats.t.ppf(0.9, len(error_individual_results_df) - 1) * error_std
+        )
+        upper_bound = (
+            error_mean
+            + stats.t.ppf(0.95, len(error_individual_results_df) - 1) * error_std
+        )
+
+        # 统计原始数据中落在置信区间内的比例
+        within_confidence_count = individual_results[
+            (individual_results["达标时间"] >= lower_bound)
+            & (individual_results["达标时间"] <= upper_bound)
+        ].shape[0]
+        within_confidence_ratio = within_confidence_count / individual_results.shape[0]
+
+        # 记录结果
+        error_results.append(
+            {
+                "error_level": error_level,
+                "avg_time_diff": avg_diff,
+                "std_time_diff": std_diff,
+                "quantile_diff": quantile_diff,
+                "avg_group_nipt_diff": avg_group_nipt_diff,
+                "error_individual_results": error_individual_results_df,
+                "error_group_stats": error_group_stats,
+                "within_confidence_ratio": within_confidence_ratio,
+                "error_mean": error_mean,
+                "error_std": error_std,
+                "lower_bound": lower_bound,
+                "upper_bound": upper_bound,
+            }
+        )
+
+        print(f"平均达标时间差异: {avg_diff:.3f}周")
+        print(f"达标时间标准差变化: {std_diff:.3f}周")
+        print(f"达标时间前5%分位数差异: {quantile_diff:.3f}周")
+        print(f"分组最佳NIPT时点平均差异: {avg_group_nipt_diff:.3f}周")
+        if len(merged_results) > 0:
+            diff_mean = merged_results["time_diff"].mean()
+            diff_std = merged_results["time_diff"].std()
+            diff_lower = (
+                diff_mean - stats.t.ppf(0.975, len(merged_results) - 1) * diff_std
+            )
+            diff_upper = (
+                diff_mean + stats.t.ppf(0.975, len(merged_results) - 1) * diff_std
+            )
+            print(
+                f"误差导致的达标时间差异95%置信区间: [{diff_lower:.3f}, {diff_upper:.3f}]周"
+            )
+
+    print("\n=== 误差分析完成 ===")
+
+    print("=== 总体95%置信区间分析结果 ===")
+    print("95%置信区间定义：基于t分布的误差后数据平均值的置信区间")
+    for i in error_results:
+        print(f"误差水平: {i['error_level'] * 100:.0f}%")
+        print(f"误差后数据的平均值: {i['error_mean']:.3f}周")
+        print(f"误差后数据的标准差: {i['error_std']:.3f}周")
+        print(f"95%置信区间: [{i['lower_bound']:.3f}, {i['upper_bound']:.3f}]周")
+        print(
+            f"原始数据在95%置信区间内的比例为: {i['within_confidence_ratio'] * 100:.2f}%"
+        )
+        if i["within_confidence_ratio"] >= 0.95:
+            print("结论：该误差水平下，原始数据符合95%置信区间要求")
+        else:
+            print("结论：该误差水平下，原始数据不符合95%置信区间要求")
+
+    return error_results
+
+
+# 为每个孕妇可视化预测模型数据
+def visualize_individual_predictions(processed_data):
+    """为每个孕妇的预测模型绘制数据图表，显示预测的孕周和Y染色体浓度的关系，使用默认BMI分组"""
+
+    # 首先，获取每个孕妇的平均BMI和达标时间
+    individual_results = get_individual_reach_time(processed_data)
+
+    # 使用默认分组方式对BMI进行分组
+    bmi_groups, group_stats = group_by_bmi(individual_results)
+
+    # 获取分组数据
+    groups = []
+    for group_id in sorted(bmi_groups["BMI分组"].unique()):
+        group_data = bmi_groups[bmi_groups["BMI分组"] == group_id]
+        # 根据group_id获取对应的BMI范围标签
+        if group_id == 0:
+            group_name = "BMI [20,28)"
+        elif group_id == 1:
+            group_name = "BMI [28,32)"
+        elif group_id == 2:
+            group_name = "BMI [32,36)"
+        elif group_id == 3:
+            group_name = "BMI [36,40)"
+        else:
+            group_name = "BMI ≥40"
+        groups.append((group_name, group_data))
+
+    group_count = len(groups)
+
+    colors = plt.cm.get_cmap("rainbow")(np.linspace(0, 1, group_count))
+
+    plt.figure(figsize=(16, 12))
+
+    x_smooth = None
+    # 为每个分组绘制数据
+    for idx, (group_name, group_data) in enumerate(groups):
+        # 提取该分组中的孕妇代码
+        pregnant_woman_codes = group_data.index
+
+        # 获取这些孕妇的原始数据
+        group_raw_data = processed_data[
+            processed_data["孕妇代码"].isin(pregnant_woman_codes)
+        ]
+
+        # 为该分组中的每个孕妇绘制预测模型数据
+        if len(group_raw_data) > 0:
+            # 按孕妇代码分组
+            for woman_code in pregnant_woman_codes:
+                woman_data = group_raw_data[group_raw_data["孕妇代码"] == woman_code]
+                if len(woman_data) > 0:
+                    # 为每个孕妇绘制淡色的Y染色体浓度随孕周变化的数据
+                    plt.scatter(
+                        woman_data["检测孕周"],
+                        woman_data["Y染色体浓度"],
+                        color=colors[idx],
+                        alpha=0.15,  # 设置透明度为0.15，使个体数据较淡
+                        s=15,
+                        marker="o",
+                    )
+
+        # 绘制该分组的综合数据（趋势曲线）
+        if len(group_raw_data) > 3:
+            # 对每个分组的数据进行多项式拟合，展示Y染色体浓度随孕周变化的趋势
+            # 提取x和y
+            x = group_raw_data["检测孕周"].values
+            y = group_raw_data["Y染色体浓度"].values
+
+            if len(x) > 2 and len(y) > 2:
+                try:
+                    # 3次多项式拟合
+                    z = np.polyfit(x, y, 3)
+                    p = np.poly1d(z)
+
+                    # 生成更密集的x值用于绘制平滑曲线
+                    x_smooth = np.linspace(min(x), max(x) + 2, 100)
+
+                    # 绘制分组综合趋势曲线
+                    plt.plot(
+                        x_smooth,
+                        p(x_smooth),
+                        color=colors[idx],
+                        linewidth=3,
+                        label=f"{group_name} - 分组综合趋势",
+                    )
+
+                    # 绘制该分组的达标阈值线
+                    plt.axhline(
+                        y=default_threshold,
+                        color=colors[idx],
+                        linestyle="--",
+                        alpha=0.7,
+                    )
+                except Exception as e:
+                    print(f"拟合分组 {group_name} 的曲线时出错: {e}")
+
+    # 添加达标阈值的全局标签
+    plt.axhline(y=default_threshold, color="black", linestyle="--", alpha=0.5)
+    if x_smooth is not None:
+        plt.text(
+            max(x_smooth) - 1,
+            default_threshold + 0.002,
+            f"达标阈值: {default_threshold}",
+            horizontalalignment="right",
+            verticalalignment="bottom",
+        )
+    else:
+        raise
+
+    plt.xlabel("孕周")
+    plt.ylabel("Y染色体浓度")
+    plt.title("所有孕妇个体及分组综合预测模型数据（孕周与Y染色体浓度的关系）")
+    plt.legend(loc="best", bbox_to_anchor=(1.05, 1), borderaxespad=0.0)
+    plt.grid(True, linestyle="--", alpha=0.7)
+    plt.tight_layout(rect=(0, 0, 0.9, 1))
+    plt.savefig("individual_predictions_function.png", dpi=300, bbox_inches="tight")
+    plt.show()
+
+    # 创建箱线图，展示各BMI分组的预测达标时间分布
+    plt.figure(figsize=(12, 8))
+
+    # 为每个分组创建箱线图数据
+    box_data = []
+    box_labels = []
+    box_colors = []
+
+    for idx, (group_name, group_data) in enumerate(groups):
+        if len(group_data) > 0:
+            box_data.append(group_data["达标时间"])
+            box_labels.append(group_name)
+            box_colors.append(colors[idx])
+
+    if box_data:
+        boxplot = plt.boxplot(
+            box_data, tick_labels=box_labels, patch_artist=True, sym="o"
+        )
+
+        # 设置每个箱线图的颜色
+        for patch, color in zip(boxplot["boxes"], box_colors):
+            patch.set_facecolor(color)
+            patch.set_alpha(0.6)
+
+        # 设置中位数线的颜色
+        for median in boxplot["medians"]:
+            median.set_color("black")
+
+        plt.xticks(rotation=45, ha="right")
+        plt.xlabel("BMI分组")
+        plt.ylabel("预测达标时间（周）")
+        plt.title("各BMI分组的预测达标时间分布")
+        plt.grid(axis="y", linestyle="--", alpha=0.7)
+        plt.tight_layout()
+        plt.savefig("grouped_predictions_boxplot.png", dpi=300, bbox_inches="tight")
+        plt.show()
+    else:
+        print("没有足够的数据生成箱线图")
+
+
+# 保存误差分析结果
+def save_error_analysis_results(
+    error_results, output_file="error_analysis_results.xlsx"
+):
+    """保存误差分析结果到Excel文件"""
+    # 添加错误处理，确保error_results不为None
+    if error_results is None:
+        print("错误：error_results为None，无法保存结果")
+        return
+
+    # 检查error_results是否为空
+    if not error_results:
+        # 即使没有数据，也创建一个空的工作表以避免Excel错误
+        with pd.ExcelWriter(output_file) as writer:
+            empty_df = pd.DataFrame([["无误差分析结果"]], columns=["说明"])
+            empty_df.to_excel(writer, sheet_name="误差分析汇总", index=False)
+        print(f"已创建空的误差分析结果文件: {output_file}")
+        return
+
+    try:
+        with pd.ExcelWriter(output_file) as writer:
+            # 保存汇总统计
+            summary_data = []
+            for result in error_results:
+                summary_data.append(
+                    {
+                        "误差水平(%)": result["error_level"] * 100,
+                        "平均达标时间差异(周)": result["avg_time_diff"],
+                        "达标时间标准差(周)": result["std_time_diff"],
+                        "达标时间前5%分位数差异(周)": result["quantile_diff"],
+                        "分组最佳NIPT时点平均差异(周)": result["avg_group_nipt_diff"],
+                        "误差后数据平均值(周)": result["error_mean"],
+                        "误差后数据标准差(周)": result["error_std"],
+                        "95%置信区间下限(周)": result["lower_bound"],
+                        "95%置信区间上限(周)": result["upper_bound"],
+                        "原始数据在置信区间内比例(%)": result["within_confidence_ratio"]
+                        * 100,
+                    }
+                )
+
+            summary_df = pd.DataFrame(summary_data)
+            summary_df.to_excel(writer, sheet_name="误差分析汇总", index=False)
+
+            # 为每个误差水平保存详细分组统计
+            for i, result in enumerate(error_results):
+                sheet_name = f"误差_{result['error_level'] * 100:.0f}%_分组统计"
+                result["error_group_stats"].to_excel(writer, sheet_name=sheet_name)
+
+        print(f"误差分析结果已保存到 {output_file}")
+    except Exception as e:
+        print(f"保存误差分析结果时出错: {str(e)}")
+
+
+# 主函数
+def main(
+    file_path="./data/附件.xlsx",
+    threshold=default_threshold,
+):
+    # 执行分析流程
+    print("=== 数据预处理阶段 ===")
+    # 1. 数据处理
+    processed_data = load_and_preprocess_data(file_path)
+
+    print("\n=== 分析相关性 ===")
+
+    individual_results = calculate_reach_time1(processed_data)
+
+    # 2 .对比身高体重对Y染色体浓度影响模型和BMI模型的差异，并提取数学表达式
+
+    model_comparison_results = compare_bmi_height_weight_models(processed_data)
+    if model_comparison_results:
+        print("\n=== 多项式模型数学表达式 ===")
+
+        # 提取BMI模型的数学表达式
+        model1 = model_comparison_results["model1"]["model"]
+        degree = model_comparison_results["degree"]
+        bmi_equation = extract_polynomial_equation(model1, ["孕妇BMI"], degree)
+        print(f"\nBMI模型 ({degree}次多项式):")
+        print(bmi_equation)
+
+        # 提取身高体重模型的数学表达式
+        model2 = model_comparison_results["model2"]["model"]
+        height_weight_equation = extract_polynomial_equation(
+            model2, ["身高", "体重"], degree
+        )
+        print(f"\n身高体重模型 ({degree}次多项式):")
+        print(height_weight_equation)
+
+    # 3. 执行辛普森相关性分析
+    correlation_results = simpson_correlation_analysis1(individual_results)
+    print("\n相关性分析结果:")
+    print(correlation_results)
+
+    # 4. 执行分层分析（检测辛普森悖论）
+    # 按年龄分层
+    age_stratified_results = perform_stratified_analysis1(
+        individual_results, "年龄", strata_count=4
+    )
+    print("\n按年龄分层的辛普森分析结果:")
+    print(age_stratified_results)
+
+    print("\n=== 分析完成 ===")
+
+    # 5. 执行多元回归分析
+    regression_results = multivariate_regression_analysis1(individual_results)
+
+    # 6. 分析检测误差对结果的影响
+    error_impact_results = analyze_detection_error_impact1(processed_data)
+    print("\n检测误差影响分析结果:")
+    print(error_impact_results)
+
+    # 7. 可视化结果
+    visualize_correlation_results1(
+        correlation_results, individual_results, regression_results
+    )
+    visualize_simpson_results1(age_stratified_results)
+    visualize_error_impact1(error_impact_results)
+
+    # 8. 保存结果
+    save_results1(
+        processed_data,
+        individual_results,
+        correlation_results,
+        age_stratified_results,
+        regression_results,
+        error_impact_results,
+    )
+
+    print("\n=== 计算个体达标时间 ===")
+    individual_results = get_individual_reach_time(processed_data, threshold)
+
+    print("\n=== 使用scipy优化算法优化BMI分割点 ===")
+    optimized_b, best_loss = optimize_with_scipy(individual_results, n=3)
+    print(f"优化后的BMI分割点: {[round(b, 2) for b in optimized_b]}")
+    print(f"最优损失值: {best_loss:.4f}")
+
+    print("\n=== 使用优化后的分割点进行分组分析 ===")
+    optimized_bmi_groups, optimized_group_stats = group_by_optimized_bmi(
+        individual_results, optimized_b
+    )
+
+    print("\n=== 可视化每个孕妇的预测模型数据 ===")
+    visualize_individual_predictions(processed_data)
+
+    # 打印优化后的分组统计信息
+    print("\n优化后的分组统计信息:")
+    print(
+        optimized_group_stats[
+            [
+                "平均BMI",
+                "BMI范围",
+                "平均达标时间",
+                "达标时间5%分位数",
+                "BMI分组",
+            ]
+        ]
+    )
+
+    # 计算原始分组的损失值进行比较
+    print("\n=== 与原始固定分组方式比较 ===")
+    original_b = [28, 32, 36]  # 原始分组的分割点
+    original_loss_value = loss(original_b, individual_results)
+    print(f"原始分组的损失值: {original_loss_value:.4f}")
+    print(
+        f"优化后损失值改善: {(original_loss_value - best_loss) / original_loss_value * 100:.2f}%"
+    )
+
+    # 可视化和保存结果
+    print("\n=== 可视化和保存结果 ===")
+    visualize_results(optimized_bmi_groups, optimized_group_stats)
+    save_results(
+        processed_data,
+        optimized_bmi_groups,
+        optimized_group_stats,
+        "optimized_bmi_group_results.xlsx",
+    )
+
+    # 也保存原始分组结果用于比较
+    print("\n=== 保存原始分组结果用于比较 ===")
+    original_bmi_groups, original_group_stats = group_by_bmi(individual_results)
+    save_results(
+        processed_data,
+        original_bmi_groups,
+        original_group_stats,
+        "original_bmi_group_results.xlsx",
+    )
+
+    # 执行误差分析
+    print("\n=== 执行误差分析 ===")
+    error_results = error_analysis(
+        processed_data, individual_results, optimized_b, threshold
+    )
+    save_error_analysis_results(error_results)
+
+
+# 执行主函数
+if __name__ == "__main__":
+    main()
+    
+\end{lstlisting}
+
+\begin{lstlisting}[caption={第四问代码}, label={lst:pandas}]
+import pandas as pd
+import numpy as np
+from datetime import datetime, timedelta
+import matplotlib.pyplot as plt
+import seaborn as sns
+from sklearn.model_selection import train_test_split, GridSearchCV, StratifiedKFold
+from sklearn.preprocessing import StandardScaler
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.linear_model import LogisticRegression
+from sklearn.svm import SVC
+from sklearn.metrics import (
+    classification_report,
+    confusion_matrix,
+    roc_curve,
+    auc,
+    accuracy_score,
+    precision_score,
+    recall_score,
+    f1_score,
+)
+from sklearn.pipeline import Pipeline
+from imblearn.over_sampling import SMOTE
+from imblearn.under_sampling import RandomUnderSampler
+from imblearn.combine import SMOTEENN, SMOTETomek
+import xgboost as xgb
+import warnings
+import joblib
+from inspect import cleandoc
+
+warnings.filterwarnings("ignore")
+RANDOM_STATE = 42
+
+
+plt.rcParams["font.sans-serif"] = ["SimHei"]
+plt.rcParams["axes.unicode_minus"] = False
+
+
+class FetalAnomalyDetectorBinary:
+    def __init__(self):
+        self.model = None
+        self.scaler = None
+        self.selected_features = []
+        self.chromosomes = ["13", "18", "21"]
+        # 采样策略选项
+        self.sampling_strategies = {
+            "none": None,
+            "smote": SMOTE(random_state=RANDOM_STATE),
+            "undersample": RandomUnderSampler(random_state=RANDOM_STATE),
+            "smoteenn": SMOTEENN(random_state=RANDOM_STATE),
+            "smotetomek": SMOTETomek(random_state=RANDOM_STATE),
+        }
+
+    def load_data(self, file_path):
+        """加载数据"""
+        try:
+            # 读取女胎检测数据
+            df_female = pd.read_excel(file_path, sheet_name="女胎检测数据")
+            df_female["性别"] = 1  # 添加性别标识
+
+            # # 读取男胎检测数据
+            # df_male = pd.read_excel(file_path, sheet_name="男胎检测数据")
+            # df_male["性别"] = 0  # 添加性别标识
+
+            # 合并两个DataFrame
+            df = pd.concat([df_female], ignore_index=True)
+
+            print(f"成功加载数据，共{len(df)}行{len(df.columns)}列")
+            return df
+        except Exception as e:
+            print(f"加载数据失败: {e}")
+            return None
+
+    def preprocess_data(self, df: pd.DataFrame):
+        """数据预处理"""
+        # 检查数据基本信息
+        print("数据基本信息:")
+        print(df.info())
+
+        # 检查缺失值
+        print("\n缺失值情况:")
+        print(df.isnull().sum())
+
+        processed_data = df.drop_duplicates().copy()
+        print(f"去重后数据形状: {processed_data.shape}")
+
+        # 2. 清洗异常数据
+        processed_data = processed_data[
+            (processed_data["孕妇BMI"] < 40) & (processed_data["孕妇BMI"] > 15)
+        ]
+        processed_data = processed_data[
+            (processed_data["年龄"] > 0) & (processed_data["年龄"] < 60)
+        ]
+
+        # 3. 处理缺失数据
+        for i in processed_data.index:
+            if pd.isna(processed_data.loc[i, "末次月经"]):
+                time = str(processed_data.loc[i, "检测孕周"]).split("w")
+                day = int(time[0]) * 7
+                if len(time) > 1 and time[1]:
+                    day += int(time[1])
+                # 假设检测日期格式正确
+                detection_date = datetime.strptime(
+                    str(processed_data.loc[i, "检测日期"]), "%Y%m%d"
+                )
+                last_period = detection_date - timedelta(days=day)
+                processed_data.loc[i, "末次月经"] = last_period.strftime("%Y/%m/%d")
+
+        # 4. 转化孕周数据
+        def convert_gestational_week(week_str):
+            time = str(week_str).split("w")
+            day = int(time[0]) * 7
+            if len(time) > 1 and time[1]:
+                day += int(time[1])
+            return day / 7  # 转换为周
+
+        processed_data["检测孕周"] = processed_data["检测孕周"].apply(
+            convert_gestational_week
+        )
+
+        # 5. 计算怀孕次数
+        processed_data["怀孕次数"] = processed_data["怀孕次数"].apply(
+            lambda x: 3 if x == "≥3" else int(x)
+        )
+
+        print(f"预处理后数据形状: {processed_data.shape}")
+
+        # 创建整体二分类目标变量 - 1表示任何染色体异常，0表示全部正常
+        processed_data["染色体是否异常"] = processed_data["染色体的非整倍体"].apply(
+            lambda x: 1 if pd.notna(x) and x != "" else 0
+        )
+
+        # 保持胎儿是否健康的标签
+        processed_data["胎儿是否健康"] = processed_data["胎儿是否健康"].apply(
+            lambda x: 1 if x == "是" else 0
+        )
+
+        # 9. 特征选择
+        # 选择特征列
+        feature_columns = [
+            "孕妇BMI",
+            "原始读段数",
+            "在参考基因组上比对的比例",
+            "重复读段的比例",
+            "唯一比对的读段数",
+            "GC含量",
+            "13号染色体的Z值",
+            "18号染色体的Z值",
+            "21号染色体的Z值",
+            "X染色体的Z值",
+            "X染色体浓度",
+            "13号染色体的GC含量",
+            "18号染色体的GC含量",
+            "21号染色体的GC含量",
+            "被过滤掉读段数的比例",
+            "年龄",
+            "检测孕周",
+            "性别",
+        ]
+
+        # 确保所有特征列都存在
+        available_features = [col for col in feature_columns if col in df.columns]
+        print(f"\n可用特征: {available_features}")
+
+        # 处理可能的缺失值
+        target_column = ["染色体是否异常"]
+        processed_data = processed_data.dropna(
+            subset=available_features + target_column
+        )
+
+        self.selected_features = available_features
+        return processed_data
+
+    def perform_sampling(self, X, y, sampling_strategy="none"):
+        """执行数据采样优化"""
+        if (
+            sampling_strategy == "none"
+            or sampling_strategy not in self.sampling_strategies
+        ):
+            print("不进行采样优化")
+            return X, y
+
+        sampler = self.sampling_strategies[sampling_strategy]
+        print(f"应用采样策略: {sampling_strategy}")
+
+        # 记录采样前的类别分布
+        original_counts = pd.Series(y).value_counts()
+        print(f"采样前类别分布: {original_counts.to_dict()}")
+
+        # 执行采样
+        X_resampled, y_resampled = sampler.fit_resample(X, y)
+
+        # 记录采样后的类别分布
+        resampled_counts = pd.Series(y_resampled).value_counts()
+        print(f"采样后类别分布: {resampled_counts.to_dict()}")
+
+        return X_resampled, y_resampled
+
+    def noise_data(self, df: pd.DataFrame):
+        """添加噪声数据"""
+
+        # 在原数据的基础上，添加一些随机噪声数据，再合并回原数据
+
+        noise_data = df.sample(
+            frac=1, random_state=RANDOM_STATE
+        )  # 随机抽取100%的数据作为噪声数据
+
+        np.random.seed(RANDOM_STATE)
+
+        range_ = 0.05
+
+        # 为噪声数据添加随机噪声
+        noise_data["孕妇BMI"] = noise_data["孕妇BMI"].apply(
+            lambda x: x + x * np.random.normal(-range_, range_)
+        )
+        noise_data["原始读段数"] = noise_data["原始读段数"].apply(
+            lambda x: x + x * np.random.normal(-range_, range_)
+        )
+        noise_data["在参考基因组上比对的比例"] = noise_data[
+            "在参考基因组上比对的比例"
+        ].apply(lambda x: x + x * np.random.normal(-range_, range_))
+        noise_data["重复读段的比例"] = noise_data["重复读段的比例"].apply(
+            lambda x: x + x * np.random.normal(-range_, range_)
+        )
+        noise_data["唯一比对的读段数"] = noise_data["唯一比对的读段数"].apply(
+            lambda x: x + x * np.random.normal(-range_, range_)
+        )
+        noise_data["GC含量"] = noise_data["GC含量"].apply(
+            lambda x: x + x * np.random.normal(-range_, range_)
+        )
+        noise_data["13号染色体的Z值"] = noise_data["13号染色体的Z值"].apply(
+            lambda x: x + x * np.random.normal(-range_, range_)
+        )
+        noise_data["18号染色体的Z值"] = noise_data["18号染色体的Z值"].apply(
+            lambda x: x + x * np.random.normal(-range_, range_)
+        )
+        noise_data["21号染色体的Z值"] = noise_data["21号染色体的Z值"].apply(
+            lambda x: x + x * np.random.normal(-range_, range_)
+        )
+        noise_data["X染色体的Z值"] = noise_data["X染色体的Z值"].apply(
+            lambda x: x + x * np.random.normal(-range_, range_)
+        )
+        noise_data["X染色体浓度"] = noise_data["X染色体浓度"].apply(
+            lambda x: x + x * np.random.normal(-range_, range_)
+        )
+        noise_data["13号染色体的GC含量"] = noise_data["13号染色体的GC含量"].apply(
+            lambda x: x + x * np.random.normal(-range_, range_)
+        )
+        noise_data["18号染色体的GC含量"] = noise_data["18号染色体的GC含量"].apply(
+            lambda x: x + x * np.random.normal(-range_, range_)
+        )
+        noise_data["21号染色体的GC含量"] = noise_data["21号染色体的GC含量"].apply(
+            lambda x: x + x * np.random.normal(-range_, range_)
+        )
+        noise_data["被过滤掉读段数的比例"] = noise_data["被过滤掉读段数的比例"].apply(
+            lambda x: x + x * np.random.normal(-range_, range_)
+        )
+        noise_data["检测孕周"] = noise_data["检测孕周"].apply(
+            lambda x: x + x * np.random.normal(-range_, range_)
+        )
+
+        # 合并原数据和噪声数据
+        df = pd.concat([df, noise_data], axis=0)
+
+        return df
+
+    def train_model(self, df, sampling_strategy="none", test_size=0.3):
+        """训练整体二分类模型，支持数据采样优化"""
+
+        # 添加噪声数据
+        df = self.noise_data(df)
+
+        # 准备特征和目标变量
+        X = df[self.selected_features]
+        y = df["染色体是否异常"]
+
+        # 划分训练集和测试集
+        X_train, X_test, y_train, y_test = train_test_split(
+            X, y, test_size=test_size, stratify=y, random_state=RANDOM_STATE
+        )
+
+        # 对训练集进行采样优化
+        X_train_resampled, y_train_resampled = self.perform_sampling(
+            X_train, y_train, sampling_strategy
+        )
+
+        # 定义模型和参数网格
+        models = {
+            "xgboost": Pipeline(
+                [
+                    ("scaler", StandardScaler()),
+                    (
+                        "classifier",
+                        xgb.XGBClassifier(
+                            use_label_encoder=False, eval_metric="logloss"
+                        ),
+                    ),
+                ]
+            ),
+            "random_forest": Pipeline(
+                [
+                    ("scaler", StandardScaler()),
+                    ("classifier", RandomForestClassifier(random_state=RANDOM_STATE)),
+                ]
+            ),
+            "logistic": Pipeline(
+                [
+                    ("scaler", StandardScaler()),
+                    (
+                        "classifier",
+                        LogisticRegression(max_iter=10000, class_weight="balanced"),
+                    ),
+                ]
+            ),
+            "svm": Pipeline(
+                [
+                    ("scaler", StandardScaler()),
+                    (
+                        "classifier",
+                        SVC(
+                            probability=True,
+                            random_state=RANDOM_STATE,
+                        ),
+                    ),
+                ]
+            ),
+        }
+
+        param_grids = {
+            "xgboost": {
+                "classifier__n_estimators": [100, 200, 300, 400],
+                "classifier__max_depth": [i for i in range(1, 10)],
+                "classifier__learning_rate": [0.01, 0.1, 0.2],
+            },
+            "random_forest": {
+                "classifier__n_estimators": [50, 100, 200],
+                "classifier__max_depth": [None, 10, 20, 30],
+            },
+            "logistic": {
+                "classifier__C": [i / 10 for i in range(1, 1000, 10)],
+                "classifier__penalty": ["l1", "l2"],
+                "classifier__solver": ["liblinear"],
+            },
+            "svm": {
+                "classifier__C": [i / 10 for i in range(1, 1000, 10)],
+                "classifier__kernel": ["linear", "rbf", "poly", "sigmoid"],
+            },
+        }
+
+        # 训练并评估多个模型
+        best_score = 0
+        best_model = None
+        best_params = None
+        model_results = {}
+
+        # 使用分层交叉验证
+        cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=RANDOM_STATE)
+
+        for model_name in models:
+            grid_search = GridSearchCV(
+                models[model_name],
+                param_grids[model_name],
+                cv=cv,
+                scoring=["accuracy", "precision", "recall", "f1"],  # 使用多种评估指标
+                refit="f1",  # 使用recall指标来选择最佳模型，因为在医疗检测中召回率很重要
+                n_jobs=10,
+            )
+            grid_search.fit(X_train_resampled, y_train_resampled)
+
+            # 保存模型和结果
+            model_results[model_name] = {
+                "model": grid_search.best_estimator_,
+                "params": grid_search.best_params_,
+                "score": grid_search.best_score_,
+            }
+
+            # 更新最佳模型
+            if grid_search.best_score_ > best_score:
+                best_score = grid_search.best_score_
+                best_model = grid_search.best_estimator_
+                best_params = grid_search.best_params_
+
+        if not best_model:
+            raise ValueError("没有找到最佳模型")
+
+        # 保存最佳模型
+        self.model = best_model
+
+        # 保存标准化器
+        self.scaler = best_model.named_steps["scaler"]
+
+        # 在测试集上评估最佳模型
+        y_pred = best_model.predict(X_test)
+        y_pred_proba = (
+            best_model.predict_proba(X_test)[:, 1]
+            if hasattr(best_model, "predict_proba")
+            else None
+        )
+
+        # 计算评估指标
+        metrics = {
+            "accuracy": accuracy_score(y_test, y_pred),
+            "precision": precision_score(y_test, y_pred),
+            "recall": recall_score(y_test, y_pred),
+            "f1": f1_score(y_test, y_pred),
+        }
+
+        print("\n最佳模型性能:")
+        print("最佳模型:")
+        print(best_model)
+        # 输出分类报告
+        print("\n分类报告:")
+        print(classification_report(y_test, y_pred, target_names=["正常", "异常"]))
+
+        # 返回结果
+        return X_test, y_test, best_model, y_pred, y_pred_proba, metrics, model_results
+
+    def plot_confusion_matrix(self, y_test, y_pred):
+        """绘制混淆矩阵"""
+        plt.figure(figsize=(8, 6))
+        cm = confusion_matrix(y_test, y_pred)
+
+        # 计算百分比
+        cm_percent = cm / cm.sum(axis=1)[:, np.newaxis] * 100
+
+        # 创建文本标签，同时显示实际数值和百分比
+        labels = np.array(
+            [
+                [f"{val}\n({pct:.1f}%)" for val, pct in zip(row, row_pct)]
+                for row, row_pct in zip(cm, cm_percent)
+            ]
+        )
+
+        sns.heatmap(
+            cm,
+            annot=labels,
+            fmt="",
+            cmap="Blues",
+            xticklabels=["正常", "异常"],
+            yticklabels=["正常", "异常"],
+        )
+        plt.xlabel("预测类别")
+        plt.ylabel("实际类别")
+        plt.title("染色体异常检测混淆矩阵")
+
+        plt.tight_layout()
+        plt.savefig("confusion_matrix.png")
+        plt.close()
+        print("\n混淆矩阵图已保存为 'confusion_matrix.png'")
+
+    def plot_roc_curve(self, y_test, y_pred_proba):
+        """绘制ROC曲线"""
+        if y_pred_proba is None:
+            print("模型不支持概率预测，无法绘制ROC曲线")
+            return
+
+        plt.figure(figsize=(8, 6))
+
+        fpr, tpr, _ = roc_curve(y_test, y_pred_proba)
+        roc_auc = auc(fpr, tpr)
+
+        plt.plot(
+            fpr,
+            tpr,
+            color="blue",
+            lw=2,
+            label=f"ROC曲线 (AUC = {roc_auc:.3f})",
+        )
+
+        # 添加对角线参考线
+        plt.plot([0, 1], [0, 1], color="navy", lw=2, linestyle="--")
+
+        plt.xlim([0.0, 1.0])
+        plt.ylim([0.0, 1.05])
+        plt.xlabel("假阳性率")
+        plt.ylabel("真阳性率")
+        plt.title("染色体异常检测ROC曲线")
+        plt.legend(loc="lower right")
+
+        plt.tight_layout()
+        plt.savefig("roc_curve.png")
+        plt.close()
+        print("ROC曲线图已保存为 'roc_curve.png'")
+
+    def plot_model_performance_comparison(self, model_results):
+        """比较所有模型的性能指标"""
+        metrics = ["accuracy", "precision", "recall", "f1"]
+        metric_names = {
+            "accuracy": "准确率",
+            "precision": "精确率",
+            "recall": "召回率",
+            "f1": "F1分数",
+        }
+
+        # 准备数据
+        data = []
+        for model_name, result in model_results.items():
+            # 使用交叉验证的最佳分数进行比较
+            # 这比尝试重新访问训练数据更可靠
+            data.append(
+                {
+                    "模型": model_name,
+                    "指标": "交叉验证分数",
+                    "值": result["score"],
+                }
+            )
+
+            # 存储模型参数摘要
+            param_summary = ", ".join(
+                [f"{k.split('__')[-1]}={v}" for k, v in result["params"].items()]
+            )
+            print(f"{model_name} 最佳参数: {param_summary}")
+
+        df_metrics = pd.DataFrame(data)
+
+        # 创建图表
+        plt.figure(figsize=(12, 8))
+        sns.barplot(x="模型", y="值", hue="指标", data=df_metrics, palette="muted")
+
+        # 设置图表属性
+        plt.title("不同模型性能指标比较")
+        plt.ylim(0, 1.1)  # 设置y轴范围
+        plt.grid(True, axis="y", linestyle="--", alpha=0.7)
+
+        # 在每个柱状图上添加数值标签
+        for p in plt.gca().patches:
+            height = p.get_bbox().height  # type: ignore
+            plt.gca().text(
+                p.get_x() + p.get_width() / 2.0,  # type: ignore
+                height + 0.02,
+                f"{height:.3f}",
+                ha="center",
+                fontsize=9,
+            )
+
+        plt.tight_layout()
+        plt.savefig("model_performance_comparison.png")
+        plt.close()
+        print("模型性能比较图已保存为 'model_performance_comparison.png'")
+
+    def plot_feature_importance(self, model, X_test):
+        """绘制特征重要性"""
+        plt.figure(figsize=(12, 8))
+
+        classifier = model.named_steps["classifier"]
+        importances = None
+
+        # 处理不同类型的分类器
+        if hasattr(classifier, "feature_importances_"):
+            importances = classifier.feature_importances_
+        elif hasattr(classifier, "coef_"):
+            importances = np.abs(classifier.coef_[0])
+        else:
+            # 对于没有内置特征重要性的模型(如使用poly核的SVC)，使用排列特征重要性
+            from sklearn.inspection import permutation_importance
+
+            # 计算排列特征重要性
+            result = permutation_importance(
+                model,
+                X_test,
+                X_test.index,  # 使用索引作为伪标签进行演示
+                n_repeats=10,
+                random_state=RANDOM_STATE,
+                scoring="recall",
+            )
+            importances = result["importances_mean"]
+
+        if importances is not None:
+            indices = np.argsort(importances)[::-1]  # type: ignore
+            plt.bar(range(len(indices)), importances[indices], align="center")
+            plt.xticks(
+                range(len(indices)),
+                [self.selected_features[i] for i in indices],
+                rotation=90,
+            )
+            plt.xlim([-1, len(indices)])
+            plt.title("模型特征重要性")
+
+            # 添加数值标签
+            for i, v in enumerate(importances[indices]):
+                plt.text(i, v + 0.01, f"{v:.4f}", ha="center", fontsize=9)
+
+        plt.tight_layout()
+        plt.savefig("feature_importance.png")
+        plt.close()
+        print("特征重要性图已保存为 'feature_importance.png'")
+
+    def save_model(self, file_path="fetal_anomaly_binary_model.pkl"):
+        """保存模型"""
+        if not self.model:
+            print("没有训练好的模型可供保存")
+            return
+
+        all_data = {
+            "model": self.model,
+            "scaler": self.scaler,
+            "selected_features": self.selected_features,
+        }
+
+        joblib.dump(all_data, file_path)
+        print(f"\n模型已保存至 {file_path}")
+
+    def compare_sampling_strategies(self, df):
+        """比较不同采样策略的效果"""
+        print("\n=== 比较不同采样策略的效果 ===")
+
+        # 采样策略比较结果存储
+        results = {}
+
+        # 准备原始数据分布信息
+        y_original = df["染色体是否异常"]
+        original_distribution = pd.Series(y_original).value_counts()
+        print(f"原始数据分布: {original_distribution.to_dict()}")
+        print(f"异常样本比例: {original_distribution[1] / len(y_original):.4f}")
+
+        # 比较不同的采样策略
+        for strategy in ["none", "smote", "undersample", "smoteenn", "smotetomek"]:
+            print(f"\n测试采样策略: {strategy}")
+
+            try:
+                # 使用当前采样策略训练模型
+                X_test, y_test, model, y_pred, y_pred_proba, metrics, _ = (
+                    self.train_model(df.copy(), sampling_strategy=strategy)
+                )
+
+                # 记录结果
+                results[strategy] = {
+                    "metrics": metrics,
+                    "y_pred": y_pred,
+                    "y_test": y_test,
+                }
+
+                # 打印性能指标
+                print(f"  准确率: {metrics['accuracy']:.4f}")
+                print(f"  精确率: {metrics['precision']:.4f}")
+                print(f"  召回率: {metrics['recall']:.4f}")
+                print(f"  F1分数: {metrics['f1']:.4f}")
+
+            except Exception as e:
+                print(f"  应用{strategy}采样策略时出错: {e}")
+                results[strategy] = {"error": str(e)}
+
+        # 绘制不同采样策略的性能对比图
+        self.plot_sampling_strategy_comparison(results)
+
+        return results
+
+    def plot_sampling_strategy_comparison(self, results):
+        """绘制不同采样策略的性能对比图"""
+        # 准备数据
+        plot_data = []
+        metrics = ["accuracy", "precision", "recall", "f1"]
+        metric_names = {
+            "accuracy": "准确率",
+            "precision": "精确率",
+            "recall": "召回率",
+            "f1": "F1分数",
+        }
+
+        for strategy, result in results.items():
+            if "error" not in result:
+                for metric in metrics:
+                    plot_data.append(
+                        {
+                            "采样策略": strategy,
+                            "指标": metric_names[metric],
+                            "值": result["metrics"][metric],
+                        }
+                    )
+
+        if not plot_data:
+            print("没有可用的采样策略性能数据进行绘图")
+            return
+
+        df_plot = pd.DataFrame(plot_data)
+
+        # 创建图表
+        plt.figure(figsize=(12, 8))
+        sns.barplot(x="采样策略", y="值", hue="指标", data=df_plot, palette="muted")
+
+        # 设置图表属性
+        plt.title("不同采样策略的性能指标对比")
+        plt.ylim(0, 1.1)  # 设置y轴范围
+        plt.grid(True, axis="y", linestyle="--", alpha=0.7)
+
+        # 在每个柱状图上添加数值标签
+        for p in plt.gca().patches:
+            height = p.get_bbox().height  # type: ignore
+            plt.gca().text(
+                p.get_x() + p.get_width() / 2.0,  # type: ignore
+                height + 0.02,
+                f"{height:.3f}",
+                ha="center",
+                fontsize=9,
+            )
+
+        plt.tight_layout()
+        plt.savefig("sampling_strategy_comparison.png")
+        plt.close()
+        print("\n采样策略性能对比图已保存为 'sampling_strategy_comparison.png'")
+
+    def get_prediction_logic(self):
+        """获取预测逻辑"""
+        if not self.model:
+            raise ValueError("未训练模型")
+
+        # 获取特征重要性信息
+        model = self.model.named_steps["classifier"]
+        feature_importance_text = ""
+        importances = None
+
+        if hasattr(model, "feature_importances_"):
+            importances = model.feature_importances_
+        elif hasattr(model, "coef_"):
+            importances = np.abs(model.coef_[0])
+        else:
+            # 尝试使用排列特征重要性获取特征重要性信息
+            try:
+                from sklearn.inspection import permutation_importance
+
+                # 创建一个小的示例数据集来计算排列特征重要性
+                from sklearn.datasets import make_classification
+
+                X_sample, _ = make_classification(
+                    n_samples=100,
+                    n_features=len(self.selected_features),
+                    random_state=RANDOM_STATE,
+                )
+
+                # 计算排列特征重要性
+                result = permutation_importance(
+                    self.model,
+                    X_sample,
+                    np.zeros(100),  # 伪标签
+                    n_repeats=50,
+                    random_state=RANDOM_STATE,
+                    scoring=["accuracy", "precision", "recall", "f1"],
+                    n_jobs=-1,
+                )
+                importances = result["importances_mean"]
+            except Exception as e:
+                feature_importance_text = "   - 模型类型不支持直接获取特征重要性\n"
+
+        # 如果成功获取到了重要性信息，就生成特征重要性文本
+        if importances is not None:
+            indices = np.argsort(importances)[::-1]  # type: ignore
+            for i, idx in enumerate(indices[:10]):  # 只显示前10个重要特征
+                if idx < len(self.selected_features):  # 确保索引有效
+                    feature_importance_text += (
+                        f"   - {self.selected_features[idx]}: {importances[idx]:.4f}\n"
+                    )
+        elif not feature_importance_text:
+            feature_importance_text = "   - 无法获取特征重要性信息\n"
+
+        logic = cleandoc("""
+        染色体异常判定方法：
+        
+        1. 关键特征分析：
+        {feature_importance}
+        
+        2. 判定流程：
+        - 收集孕妇的BMI、各染色体Z值、GC含量、读段数等关键指标
+        - 通过标准化处理后输入到模型中
+        - 模型综合各特征给出正常/异常的判定结果
+        
+        3. 阈值设定：
+        - 当预测概率超过0.5时，判定为异常；否则判定为正常
+        - 实际应用中可根据需求调整阈值以平衡灵敏度和特异度
+        
+        4. 判定依据：
+        - 染色体Z值偏离正常范围
+        - 测序数据质量指标（如比对率、重复读段比例等）
+        - 孕妇的BMI等生理指标
+        """)
+
+        return logic.format(feature_importance=feature_importance_text)
+
+    def generate_comprehensive_report(
+        self, metrics, file_path="染色体异常检测综合报告.txt"
+    ):
+        """生成综合报告"""
+        with open(file_path, "w", encoding="utf-8") as f:
+            f.write("======= 染色体异常检测综合报告 =======\n\n")
+
+            f.write("\n== 染色体异常检测结果 ==\n")
+            f.write("\n最佳模型性能指标：\n")
+            f.write(f"准确率: {metrics['accuracy']:.4f}\n")
+            f.write(f"精确率: {metrics['precision']:.4f}\n")
+            f.write(f"召回率: {metrics['recall']:.4f}\n")
+            f.write(f"F1分数: {metrics['f1']:.4f}\n")
+
+            # 写入预测逻辑
+            f.write("\n染色体异常判定逻辑：\n")
+            f.write(self.get_prediction_logic())
+            f.write("\n\n")
+
+            f.write("======= 报告结束 =======")
+
+        print(f"\n综合报告已保存至 '{file_path}'")
+
+
+# 主函数
+if __name__ == "__main__":
+    # 创建异常检测器实例
+    detector = FetalAnomalyDetectorBinary()
+
+    # 加载数据
+    print("开始加载数据...")
+    data = detector.load_data("e:/work/数模/2025CUMCM/data/附件.xlsx")
+
+    if data is not None and len(data) > 0:
+        # 数据预处理
+        print("\n开始数据预处理...")
+        processed_data = detector.preprocess_data(data)
+
+        print("\n开始比较不同的采样策略...")
+        sampling_results = detector.compare_sampling_strategies(processed_data)
+
+        # 根据比较结果选择最佳策略重新训练模型
+        best_strategy = max(
+            [s for s in sampling_results if "error" not in sampling_results[s]],
+            key=lambda s: sampling_results[s]["metrics"]["f1"],
+            default="smote",
+        )
+
+        print(f"\n根据F1分数，最佳采样策略是: {best_strategy}")
+        print("\n使用最佳采样策略重新训练最终模型...")
+        X_test, y_test, best_model, y_pred, y_pred_proba, metrics, model_results = (
+            detector.train_model(processed_data, sampling_strategy=best_strategy)
+        )
+
+        # 绘制混淆矩阵
+        print("\n开始绘制混淆矩阵...")
+        detector.plot_confusion_matrix(y_test, y_pred)
+
+        # 绘制ROC曲线
+        print("开始绘制ROC曲线...")
+        detector.plot_roc_curve(y_test, y_pred_proba)
+
+        # 绘制模型性能比较图
+        print("开始绘制模型性能比较图...")
+        detector.plot_model_performance_comparison(model_results)
+
+        # 绘制特征重要性图
+        print("开始绘制特征重要性图...")
+        detector.plot_feature_importance(best_model, X_test)
+
+        # 生成综合报告
+        print("\n开始生成综合报告...")
+        detector.generate_comprehensive_report(metrics)
+
+        # 保存模型
+        detector.save_model()
+
+        print("\n染色体异常检测二分类模型训练完成！")
+    else:
+        print("没有足够的数据进行模型训练。")
+
+\end{lstlisting}
